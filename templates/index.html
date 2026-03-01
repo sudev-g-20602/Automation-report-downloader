@@ -1,0 +1,710 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QAP Report Downloader</title>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        :root {
+            --bg-primary: #0a0e17;
+            --bg-secondary: #111827;
+            --bg-card: #1a2233;
+            --bg-input: #0f1629;
+            --border: #2a3548;
+            --border-focus: #3b82f6;
+            --text-primary: #e2e8f0;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+            --accent: #3b82f6;
+            --success: #10b981;
+            --warning: #f59e0b;
+            --error: #ef4444;
+            --info: #38bdf8;
+            --radius: 12px;
+            --radius-sm: 8px;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+            line-height: 1.6;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+            border-bottom: 1px solid var(--border);
+            padding: 1.5rem 2rem;
+        }
+        .header-inner {
+            max-width: 1100px;
+            margin: 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .logo { display: flex; align-items: center; gap: 0.75rem; }
+        .logo-icon {
+            width: 40px; height: 40px;
+            background: linear-gradient(135deg, var(--accent), #8b5cf6);
+            border-radius: 10px;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .logo h1 { font-size: 1.25rem; font-weight: 700; }
+        .logo span { color: var(--text-muted); font-size: 0.8rem; font-weight: 400; }
+        .session-badge {
+            display: flex; align-items: center; gap: 0.5rem;
+            font-size: 0.8rem; color: var(--text-muted);
+            background: var(--bg-card); padding: 0.4rem 0.8rem;
+            border-radius: 20px; border: 1px solid var(--border);
+        }
+        .session-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+        .session-dot.active { background: var(--success); }
+
+        .main { max-width: 1100px; margin: 0 auto; padding: 2rem; display: grid; gap: 1.5rem; }
+
+        .card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            overflow: hidden;
+        }
+        .card-header {
+            padding: 1rem 1.5rem;
+            border-bottom: 1px solid var(--border);
+            display: flex; align-items: center; justify-content: space-between;
+        }
+        .card-header h2 {
+            font-size: 0.95rem; font-weight: 600; color: var(--text-secondary);
+            text-transform: uppercase; letter-spacing: 0.05em;
+        }
+        .card-body { padding: 1.5rem; }
+
+        .form-group { margin-bottom: 1rem; }
+        .form-label {
+            display: block; font-size: 0.8rem; font-weight: 600;
+            color: var(--text-secondary); margin-bottom: 0.4rem;
+            text-transform: uppercase; letter-spacing: 0.04em;
+        }
+        .form-hint { font-size: 0.75rem; color: var(--text-muted); margin-top: 0.25rem; }
+
+        .text-input, .text-area {
+            width: 100%; padding: 0.85rem 1rem;
+            background: var(--bg-input); border: 2px solid var(--border);
+            border-radius: var(--radius-sm); color: var(--text-primary);
+            font-size: 0.9rem; font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            transition: border-color 0.2s; outline: none;
+        }
+        .text-input:focus, .text-area:focus { border-color: var(--border-focus); }
+        .text-input::placeholder, .text-area::placeholder { color: var(--text-muted); }
+        .text-area { min-height: 100px; resize: vertical; font-size: 0.8rem; line-height: 1.5; }
+
+        .input-row { display: flex; gap: 0.75rem; }
+        .input-row .form-group { flex: 1; min-width: 0; }
+
+        .btn {
+            display: inline-flex; align-items: center; gap: 0.5rem;
+            padding: 0.75rem 1.25rem; border: none; border-radius: var(--radius-sm);
+            font-size: 0.85rem; font-weight: 600; cursor: pointer;
+            transition: all 0.2s; white-space: nowrap;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, var(--accent), #2563eb); color: white;
+        }
+        .btn-primary:hover:not(:disabled) {
+            background: linear-gradient(135deg, #2563eb, #1d4ed8);
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+        }
+        .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-secondary {
+            background: var(--bg-secondary); color: var(--text-secondary);
+            border: 1px solid var(--border);
+        }
+        .btn-secondary:hover { background: var(--bg-card); color: var(--text-primary); }
+        .btn-sm { padding: 0.5rem 1rem; font-size: 0.8rem; }
+        .btn-success {
+            background: linear-gradient(135deg, var(--success), #059669); color: white;
+        }
+        .btn-success:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+        }
+        .btn-danger { background: rgba(239, 68, 68, 0.15); color: var(--error); border: 1px solid rgba(239, 68, 68, 0.3); }
+        .btn-danger:hover { background: rgba(239, 68, 68, 0.25); }
+
+        .actions-row { display: flex; gap: 0.5rem; margin-top: 1rem; flex-wrap: wrap; }
+
+        .cookie-status {
+            display: inline-flex; align-items: center; gap: 0.4rem;
+            padding: 0.35rem 0.75rem; border-radius: 20px;
+            font-size: 0.75rem; font-weight: 600;
+        }
+        .cookie-status.valid { background: rgba(16,185,129,0.15); color: var(--success); }
+        .cookie-status.invalid { background: rgba(239,68,68,0.15); color: var(--error); }
+        .cookie-status.none { background: rgba(100,116,139,0.15); color: var(--text-muted); }
+
+        /* Collapsible cookie section */
+        .cookie-toggle {
+            cursor: pointer; user-select: none;
+            display: flex; align-items: center; gap: 0.5rem;
+        }
+        .cookie-toggle .arrow { transition: transform 0.2s; font-size: 0.7rem; }
+        .cookie-toggle .arrow.open { transform: rotate(90deg); }
+        .cookie-section { display: none; margin-top: 1rem; }
+        .cookie-section.open { display: block; }
+
+        /* Progress */
+        .progress-section { display: none; }
+        .progress-section.active { display: block; }
+        .progress-bar-container {
+            background: var(--bg-input); border-radius: 20px;
+            height: 8px; overflow: hidden; margin-bottom: 1rem;
+        }
+        .progress-bar {
+            height: 100%;
+            background: linear-gradient(90deg, var(--accent), #8b5cf6);
+            border-radius: 20px; transition: width 0.5s ease; width: 0%;
+        }
+        .progress-info {
+            display: flex; justify-content: space-between;
+            align-items: center; margin-bottom: 0.75rem;
+        }
+        .progress-step { font-size: 0.85rem; color: var(--text-secondary); font-weight: 500; }
+        .progress-pct {
+            font-size: 0.85rem; color: var(--accent); font-weight: 700;
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        .log-console {
+            background: var(--bg-primary); border: 1px solid var(--border);
+            border-radius: var(--radius-sm); padding: 1rem;
+            max-height: 350px; overflow-y: auto;
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            font-size: 0.8rem; line-height: 1.8;
+        }
+        .log-console::-webkit-scrollbar { width: 6px; }
+        .log-console::-webkit-scrollbar-track { background: transparent; }
+        .log-console::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+        .log-entry { display: flex; gap: 0.75rem; padding: 0.15rem 0; }
+        .log-time { color: var(--text-muted); flex-shrink: 0; }
+        .log-msg { word-break: break-word; }
+        .log-msg.info { color: var(--info); }
+        .log-msg.success { color: var(--success); }
+        .log-msg.warning { color: var(--warning); }
+        .log-msg.error { color: var(--error); }
+
+        .result-banner {
+            display: none; padding: 1.25rem 1.5rem; border-radius: var(--radius-sm);
+            margin-top: 1rem; align-items: center; justify-content: space-between; gap: 1rem;
+        }
+        .result-banner.show { display: flex; }
+        .result-banner.success {
+            background: linear-gradient(135deg, rgba(16,185,129,0.1), rgba(16,185,129,0.05));
+            border: 1px solid rgba(16,185,129,0.3);
+        }
+        .result-banner.failed {
+            background: linear-gradient(135deg, rgba(239,68,68,0.1), rgba(239,68,68,0.05));
+            border: 1px solid rgba(239,68,68,0.3);
+        }
+        .result-text { font-size: 0.9rem; font-weight: 500; }
+        .result-banner.success .result-text { color: var(--success); }
+        .result-banner.failed .result-text { color: var(--error); }
+
+        .job-list { list-style: none; }
+        .job-item {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 0.85rem 0; border-bottom: 1px solid var(--border);
+        }
+        .job-item:last-child { border-bottom: none; }
+        .job-meta { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; flex: 1; }
+        .job-url {
+            font-size: 0.85rem; color: var(--text-primary);
+            font-family: 'JetBrains Mono', monospace;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .job-date { font-size: 0.75rem; color: var(--text-muted); }
+        .job-actions { display: flex; align-items: center; gap: 0.5rem; flex-shrink: 0; }
+        .status-pill {
+            padding: 0.25rem 0.65rem; border-radius: 20px;
+            font-size: 0.7rem; font-weight: 600; text-transform: uppercase;
+        }
+        .status-pill.completed { background: rgba(16,185,129,0.15); color: var(--success); }
+        .status-pill.failed { background: rgba(239,68,68,0.15); color: var(--error); }
+        .status-pill.running { background: rgba(59,130,246,0.15); color: var(--accent); animation: pulse 1.5s ease-in-out infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+
+        .empty-state { text-align: center; padding: 2rem; color: var(--text-muted); }
+        .footer { text-align: center; padding: 2rem; color: var(--text-muted); font-size: 0.75rem; }
+        .spinner {
+            display: inline-block; width: 16px; height: 16px;
+            border: 2px solid rgba(255,255,255,0.3); border-top-color: white;
+            border-radius: 50%; animation: spin 0.6s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        @media (max-width: 640px) {
+            .input-row { flex-direction: column; }
+            .header-inner { flex-direction: column; gap: 1rem; align-items: flex-start; }
+            .main { padding: 1rem; }
+            .result-banner { flex-direction: column; align-items: flex-start; }
+        }
+    </style>
+</head>
+<body>
+    <header class="header">
+        <div class="header-inner">
+            <div class="logo">
+                <div class="logo-icon">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                        <polyline points="7 10 12 15 17 10"/>
+                        <line x1="12" y1="15" x2="12" y2="3"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1>QAP Report Downloader</h1>
+                    <span>Automation Test Reports</span>
+                </div>
+            </div>
+            <div class="session-badge" id="sessionBadge">
+                <div class="session-dot" id="sessionDot"></div>
+                <span id="sessionText">Checking...</span>
+            </div>
+        </div>
+    </header>
+
+    <main class="main">
+        <!-- Auth Card -->
+        <div class="card" id="authCard">
+            <div class="card-header">
+                <div class="cookie-toggle" onclick="toggleCookieSection()">
+                    <h2>Authentication</h2>
+                    <span class="arrow" id="cookieArrow">&#9654;</span>
+                </div>
+                <span class="cookie-status none" id="cookieStatus">No cookies</span>
+            </div>
+            <div class="cookie-section" id="cookieSection">
+                <div class="card-body">
+                    <div class="form-group">
+                        <label class="form-label">Paste Cookies</label>
+                        <textarea class="text-area" id="cookieInput"
+                            placeholder="Paste your Cookie header here... (from DevTools > Network > Copy as cURL > extract the -b or Cookie: value)"></textarea>
+                        <p class="form-hint">
+                            Open DevTools on the QAP report page &rarr; Network tab &rarr; right-click any request &rarr; Copy as cURL &rarr; paste the cookie value here.
+                        </p>
+                    </div>
+                    <div class="actions-row">
+                        <button class="btn btn-primary btn-sm" onclick="saveCookies()">Save Cookies</button>
+                        <button class="btn btn-secondary btn-sm" onclick="extractBrowserCookies()">Auto-detect from Chrome</button>
+                        <button class="btn btn-danger btn-sm" onclick="clearSession()">Clear Session</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Download Card -->
+        <div class="card">
+            <div class="card-header">
+                <h2>Download Report</h2>
+            </div>
+            <div class="card-body">
+                <div class="form-group">
+                    <label class="form-label">Report URL</label>
+                    <input type="text" class="text-input" id="reportUrl"
+                        placeholder="Paste the full QAP report URL from your browser..." />
+                    <p class="form-hint">e.g. https://crmqa-u22-18.csez.zohocorpin.com:8443/Qap/#/reportsnew/Feb_28_2026_...</p>
+                </div>
+                <div class="form-group" id="parsedInfo" style="display:none;">
+                    <div style="display:flex; gap:1rem; flex-wrap:wrap; font-size:0.8rem;">
+                        <span style="color:var(--text-muted);">Server: <strong id="parsedBase" style="color:var(--success);">—</strong></span>
+                        <span style="color:var(--text-muted);">Report: <strong id="parsedName" style="color:var(--success);">—</strong></span>
+                    </div>
+                </div>
+                <div class="actions-row">
+                    <button class="btn btn-primary" id="downloadBtn" onclick="startDownload()">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                            <polyline points="7 10 12 15 17 10"/>
+                            <line x1="12" y1="15" x2="12" y2="3"/>
+                        </svg>
+                        Download Report
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Progress Card -->
+        <div class="card progress-section" id="progressSection">
+            <div class="card-header">
+                <h2>Progress</h2>
+                <span class="progress-pct" id="progressPct">0%</span>
+            </div>
+            <div class="card-body">
+                <div class="progress-info">
+                    <span class="progress-step" id="progressStep">Initializing...</span>
+                </div>
+                <div class="progress-bar-container">
+                    <div class="progress-bar" id="progressBar"></div>
+                </div>
+                <div class="log-console" id="logConsole"></div>
+                <div class="result-banner" id="resultBanner">
+                    <div class="result-text" id="resultText"></div>
+                    <button class="btn btn-success btn-sm" id="downloadZipBtn" onclick="downloadZip()" style="display:none;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                            <polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+                        </svg>
+                        Download ZIP
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Job History -->
+        <div class="card">
+            <div class="card-header">
+                <h2>Recent Jobs</h2>
+                <button class="btn btn-secondary btn-sm" onclick="refreshJobs()">Refresh</button>
+            </div>
+            <div class="card-body" style="padding: 0.5rem 1.5rem;">
+                <ul class="job-list" id="jobList">
+                    <li class="empty-state"><p>No jobs yet.</p></li>
+                </ul>
+            </div>
+        </div>
+    </main>
+
+    <footer class="footer">QAP Report Downloader</footer>
+
+    <script>
+        let currentJobId = null;
+        let ws = null;
+
+        document.addEventListener('DOMContentLoaded', () => {
+            checkSession();
+            refreshJobs();
+            const urlInput = document.getElementById('reportUrl');
+            urlInput.addEventListener('keydown', e => {
+                if (e.key === 'Enter') startDownload();
+            });
+            urlInput.addEventListener('input', () => parseUrlPreview());
+        });
+
+        // ── Auth ──────────────────────────────────────────────────────
+
+        function toggleCookieSection() {
+            const section = document.getElementById('cookieSection');
+            const arrow = document.getElementById('cookieArrow');
+            section.classList.toggle('open');
+            arrow.classList.toggle('open');
+        }
+
+        async function checkSession() {
+            try {
+                const res = await fetch('/api/session-status');
+                const data = await res.json();
+                const dot = document.getElementById('sessionDot');
+                const text = document.getElementById('sessionText');
+                const badge = document.getElementById('cookieStatus');
+
+                if (data.has_session && data.has_jsessionid) {
+                    dot.classList.add('active');
+                    text.textContent = `${data.cookie_count} cookies`;
+                    badge.className = 'cookie-status valid';
+                    badge.textContent = `${data.cookie_count} cookies saved`;
+                } else if (data.has_session) {
+                    dot.classList.add('active');
+                    text.textContent = 'Cookies (no JSESSIONID)';
+                    badge.className = 'cookie-status invalid';
+                    badge.textContent = 'Missing JSESSIONID';
+                } else {
+                    dot.classList.remove('active');
+                    text.textContent = 'No session';
+                    badge.className = 'cookie-status none';
+                    badge.textContent = 'No cookies';
+                    toggleCookieSection();
+                }
+            } catch {
+                document.getElementById('sessionText').textContent = 'Error';
+            }
+        }
+
+        async function saveCookies() {
+            const raw = document.getElementById('cookieInput').value.trim();
+            if (!raw) return;
+
+            try {
+                const res = await fetch('/api/save-cookies', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ cookies: raw }),
+                });
+                const data = await res.json();
+                if (data.success) {
+                    addLog('success', `Saved ${data.cookie_count} cookies. ${data.message}`);
+                    checkSession();
+                    // auto-collapse
+                    document.getElementById('cookieSection').classList.remove('open');
+                    document.getElementById('cookieArrow').classList.remove('open');
+                } else {
+                    addLog('error', data.message || 'Failed to save cookies.');
+                }
+            } catch (e) {
+                addLog('error', 'Save cookies failed: ' + e.message);
+            }
+        }
+
+        async function extractBrowserCookies() {
+            const reportUrl = document.getElementById('reportUrl').value.trim();
+            let domain = '';
+            try { domain = new URL(reportUrl).hostname; } catch {}
+            if (!domain) {
+                domain = prompt('Enter the QAP server domain (e.g. crmqa-u22-20.csez.zohocorpin.com):');
+                if (!domain) return;
+            }
+
+            try {
+                const res = await fetch('/api/extract-cookies', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ domain, browser: 'chrome' }),
+                });
+                const data = await res.json();
+                if (data.success) {
+                    addLog('success', `Extracted ${data.cookie_count} cookies from Chrome.`);
+                    checkSession();
+                } else {
+                    addLog('warning', data.message || 'No cookies found.');
+                }
+            } catch (e) {
+                addLog('error', 'Cookie extraction failed: ' + e.message);
+            }
+        }
+
+        async function clearSession() {
+            await fetch('/api/clear-session', { method: 'POST' });
+            checkSession();
+            addLog('info', 'Session cleared.');
+        }
+
+        // ── URL Parsing ────────────────────────────────────────────────
+
+        function parseUrlPreview() {
+            const url = document.getElementById('reportUrl').value.trim();
+            const info = document.getElementById('parsedInfo');
+            const baseEl = document.getElementById('parsedBase');
+            const nameEl = document.getElementById('parsedName');
+
+            if (!url || !url.startsWith('http')) {
+                info.style.display = 'none';
+                return;
+            }
+
+            try {
+                const u = new URL(url);
+                const base = u.origin;
+                let name = '';
+
+                // Parse hash routing: #/reportsnew/NAME?params or #/reports/NAME?params
+                if (u.hash) {
+                    const frag = u.hash.substring(1); // remove #
+                    const fragPath = frag.split('?')[0];
+                    const parts = fragPath.split('/').filter(Boolean);
+                    if (parts.length >= 2 && ['reportsnew', 'reports', 'report'].includes(parts[0])) {
+                        name = parts[1];
+                    }
+                }
+
+                // Fallback: query params
+                if (!name) {
+                    for (const key of ['reportName', 'reportname', 'buildName', 'name']) {
+                        const val = u.searchParams.get(key);
+                        if (val) { name = val; break; }
+                    }
+                }
+
+                if (name) {
+                    info.style.display = 'block';
+                    baseEl.textContent = base;
+                    nameEl.textContent = name.length > 60 ? name.substring(0, 60) + '...' : name;
+                } else {
+                    info.style.display = 'none';
+                }
+            } catch {
+                info.style.display = 'none';
+            }
+        }
+
+        // ── Download ──────────────────────────────────────────────────
+
+        async function startDownload() {
+            const reportUrl = document.getElementById('reportUrl').value.trim();
+
+            if (!reportUrl) { document.getElementById('reportUrl').focus(); return; }
+
+            const btn = document.getElementById('downloadBtn');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span> Starting...';
+
+            try {
+                const res = await fetch('/api/jobs', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ report_url: reportUrl }),
+                });
+                const data = await res.json();
+
+                if (data.error) {
+                    addLog('error', data.error);
+                    return;
+                }
+
+                if (data.job_id) {
+                    currentJobId = data.job_id;
+                    showProgress();
+                    connectWebSocket(data.job_id);
+                    refreshJobs();
+                }
+            } catch (e) {
+                addLog('error', 'Failed to start job: ' + e.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+                </svg> Download Report`;
+            }
+        }
+
+        // ── Progress ──────────────────────────────────────────────────
+
+        function showProgress() {
+            const section = document.getElementById('progressSection');
+            section.classList.add('active');
+            document.getElementById('logConsole').innerHTML = '';
+            document.getElementById('progressBar').style.width = '0%';
+            document.getElementById('progressPct').textContent = '0%';
+            document.getElementById('progressStep').textContent = 'Initializing...';
+            const banner = document.getElementById('resultBanner');
+            banner.classList.remove('show', 'success', 'failed');
+            document.getElementById('downloadZipBtn').style.display = 'none';
+            section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        function updateProgress(data) {
+            if (data.progress !== undefined) {
+                const pct = Math.round(data.progress);
+                document.getElementById('progressBar').style.width = pct + '%';
+                document.getElementById('progressPct').textContent = pct + '%';
+            }
+            if (data.step) {
+                const labels = {
+                    auth: 'Authenticating...', extract: 'Extracting data...',
+                    save: 'Saving report...', done: 'Complete!', error: 'Error',
+                };
+                document.getElementById('progressStep').textContent = labels[data.step] || data.step;
+            }
+        }
+
+        // ── WebSocket ─────────────────────────────────────────────────
+
+        function connectWebSocket(jobId) {
+            if (ws) ws.close();
+            const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+            ws = new WebSocket(`${protocol}//${location.host}/ws/${jobId}`);
+
+            ws.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                if (data.type === 'heartbeat') return;
+
+                if (data.type === 'progress') {
+                    addLog(data.level, data.message, data.timestamp);
+                    updateProgress(data);
+                }
+
+                if (data.type === 'complete') {
+                    const banner = document.getElementById('resultBanner');
+                    const resultText = document.getElementById('resultText');
+                    const zipBtn = document.getElementById('downloadZipBtn');
+
+                    if (data.status === 'completed' && data.output_dir) {
+                        banner.classList.add('show', 'success');
+                        resultText.textContent = `Report downloaded! ${data.total_cases || 0} test case(s) saved.`;
+                        zipBtn.style.display = 'inline-flex';
+                    } else if (data.status === 'completed') {
+                        banner.classList.add('show', 'success');
+                        resultText.textContent = 'Job completed.';
+                    } else {
+                        banner.classList.add('show', 'failed');
+                        resultText.textContent = 'Job failed: ' + (data.error_message || 'Unknown error');
+                    }
+                    refreshJobs();
+                    checkSession();
+                }
+            };
+
+            ws.onerror = () => addLog('error', 'WebSocket connection error');
+            ws.onclose = () => refreshJobs();
+        }
+
+        function addLog(level, message, timestamp) {
+            if (!message) return;
+            const el = document.getElementById('logConsole');
+            if (!el) return;
+            const time = timestamp || new Date().toLocaleTimeString('en-US', { hour12: false });
+            const entry = document.createElement('div');
+            entry.className = 'log-entry';
+            entry.innerHTML = `<span class="log-time">${time}</span><span class="log-msg ${level}">${escapeHtml(message)}</span>`;
+            el.appendChild(entry);
+            el.scrollTop = el.scrollHeight;
+        }
+
+        function downloadZip() {
+            if (currentJobId) window.open(`/api/download/${currentJobId}`, '_blank');
+        }
+
+        // ── Job History ───────────────────────────────────────────────
+
+        async function refreshJobs() {
+            try {
+                const res = await fetch('/api/jobs');
+                const data = await res.json();
+                renderJobs(data.jobs || []);
+            } catch {}
+        }
+
+        function renderJobs(jobs) {
+            const list = document.getElementById('jobList');
+            if (!jobs.length) {
+                list.innerHTML = '<li class="empty-state"><p>No jobs yet.</p></li>';
+                return;
+            }
+            list.innerHTML = jobs.map(job => {
+                const sc = job.status === 'completed' ? 'completed' : job.status === 'failed' ? 'failed' : 'running';
+                const sl = job.status.charAt(0).toUpperCase() + job.status.slice(1);
+                const name = (job.report_name || job.report_url || '').substring(0, 60);
+                const date = job.created_at ? new Date(job.created_at).toLocaleString() : '';
+                const dl = job.status === 'completed' && job.output_dir
+                    ? `<button class="btn btn-success btn-sm" onclick="window.open('/api/download/${job.id}','_blank')">ZIP</button>` : '';
+                return `<li class="job-item">
+                    <div class="job-meta">
+                        <span class="job-url" title="${escapeHtml(job.report_name || '')}">${escapeHtml(name)}...</span>
+                        <span class="job-date">${date} &middot; ${job.total_cases} case(s) &middot; ID: ${job.id}</span>
+                    </div>
+                    <div class="job-actions"><span class="status-pill ${sc}">${sl}</span>${dl}</div>
+                </li>`;
+            }).join('');
+        }
+
+        function escapeHtml(str) {
+            const d = document.createElement('div');
+            d.textContent = str;
+            return d.innerHTML;
+        }
+    </script>
+</body>
+</html>

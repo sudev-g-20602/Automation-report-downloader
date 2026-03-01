@@ -1,0 +1,19 @@
+# ============================================================================
+# Automation Report Downloader - Configuration
+# ============================================================================
+
+# --- Authentication ---
+auth:
+  session_dir: ".session"
+
+# --- Output ---
+output:
+  base_dir: "reports"
+  save_raw_json: true
+
+# --- API Defaults ---
+# These are used by QAPClient when not overridden per-request.
+api:
+  default_max_row: 100
+  default_search_type: "breakage"
+  verify_ssl: false
