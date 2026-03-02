@@ -231,11 +231,13 @@ class QAPClient:
         self,
         report_name: str,
         search_type: str = "breakage",
+        **overrides,
     ) -> Any:
         """Get total number of rows matching the search criteria."""
         params = {**self.ROW_COUNT_DEFAULTS}
         params["reportName"] = report_name
         params["searchType"] = search_type
+        params.update({k: str(v) for k, v in overrides.items()})
         return self._get(f"{self.REPORT_API_BASE}/getReportRowCount", params)
 
     def get_verified_rows_count(self, report_name: str) -> Any:
@@ -259,9 +261,16 @@ class QAPClient:
         report_name: str,
         search_type: str = "breakage",
         page_size: int = 100,
+        **overrides,
     ) -> list[Any]:
-        """Fetch all pages of report details and return the combined result."""
-        row_count_resp = self.get_report_row_count(report_name, search_type)
+        """Fetch all pages of report details and return the combined result.
+
+        When overrides include case-specific filters (caseId, methodId, etc.),
+        only matching rows are returned.
+        """
+        row_count_resp = self.get_report_row_count(
+            report_name, search_type, **overrides,
+        )
         total = _extract_count(row_count_resp)
 
         all_pages = []
@@ -272,6 +281,7 @@ class QAPClient:
                 page_no=page,
                 max_row=page_size,
                 search_type=search_type,
+                **overrides,
             )
             all_pages.append(data)
             page += 1
@@ -319,9 +329,25 @@ def _extract_count(resp: Any) -> int:
     return 0
 
 
-def parse_report_input(url_or_name: str) -> tuple[str, str]:
+# Only the params needed to identify a specific case/run.
+# Display-only params (diffView, diprediction, reportbugType, milestone, etc.)
+# are intentionally excluded — they can alter the API response format
+# and are not needed when caseId/methodId/belongsTo pinpoint the case.
+_CASE_FILTER_KEYS = {
+    "caseId", "methodId", "belongsTo", "searchType",
+    "caseName", "methodDetails",
+}
+
+
+def parse_report_input(url_or_name: str) -> dict:
     """
-    Parse user input into (base_url, report_name).
+    Parse user input into a dict with base_url, report_name, and case_filters.
+
+    Returns: {"base_url": str, "report_name": str, "case_filters": dict}
+
+    When a URL targets a specific case (has methodId / caseId in its params),
+    the relevant filter params are extracted into case_filters so the API
+    calls fetch only that case instead of the entire report.
 
     Accepts:
       - Full hash URL: https://host:port/Qap/#/reportsnew/REPORT_NAME?params
@@ -331,52 +357,63 @@ def parse_report_input(url_or_name: str) -> tuple[str, str]:
     """
     url_or_name = url_or_name.strip()
     if not url_or_name.startswith("http"):
-        return ("", url_or_name)
+        return {"base_url": "", "report_name": url_or_name, "case_filters": {}}
 
     parsed = urlparse(url_or_name)
     base_url = f"{parsed.scheme}://{parsed.netloc}"
 
     from urllib.parse import parse_qs
 
+    report_name = ""
+    case_filters: dict[str, str] = {}
+
     # Strategy 1: Hash-based SPA routing
-    # e.g. #/reportsnew/Feb_28_2026_FULL_REPORT_NAME?owner=&searchType=...
-    # e.g. #/reports/Feb_28_2026_FULL_REPORT_NAME?params
     if parsed.fragment:
         frag = parsed.fragment
-        # Split fragment into path and query parts at the first '?'
         if "?" in frag:
             frag_path, frag_query = frag.split("?", 1)
         else:
             frag_path, frag_query = frag, ""
 
         # Extract report name from fragment path
-        # Patterns: /reportsnew/NAME, /reports/NAME, /report/NAME
         frag_parts = [p for p in frag_path.split("/") if p]
         if len(frag_parts) >= 2 and frag_parts[0] in ("reportsnew", "reports", "report"):
             report_name = frag_parts[1]
-            return (base_url, report_name)
 
-        # Check fragment query params
+        # Extract filter params from fragment query string
         frag_qs = parse_qs(frag_query)
-        for key in ("reportName", "reportname", "buildName", "name"):
-            if key in frag_qs:
-                return (base_url, frag_qs[key][0])
+
+        if not report_name:
+            for key in ("reportName", "reportname", "buildName", "name"):
+                if key in frag_qs:
+                    report_name = frag_qs[key][0]
+                    break
+
+        for key in _CASE_FILTER_KEYS:
+            if key in frag_qs and frag_qs[key][0]:
+                case_filters[key] = frag_qs[key][0]
 
     # Strategy 2: Standard query parameters
-    qs = parse_qs(parsed.query)
-    for key in ("reportName", "reportname", "buildName", "name"):
-        if key in qs:
-            return (base_url, qs[key][0])
+    if not report_name:
+        qs = parse_qs(parsed.query)
+        for key in ("reportName", "reportname", "buildName", "name"):
+            if key in qs:
+                report_name = qs[key][0]
+                break
+        if not case_filters:
+            for key in _CASE_FILTER_KEYS:
+                if key in qs and qs[key][0]:
+                    case_filters[key] = qs[key][0]
 
     # Strategy 3: Path-based
-    # e.g. /Qap/reports/getFullReportDetails?reportName=NAME
-    path_parts = [
-        p for p in parsed.path.split("/")
-        if p and p not in ("Qap", "reports", "reportsnew", "getFullReportDetails")
-    ]
-    if path_parts:
-        candidate = path_parts[-1]
-        if len(candidate) > 20:
-            return (base_url, candidate)
+    if not report_name:
+        path_parts = [
+            p for p in parsed.path.split("/")
+            if p and p not in ("Qap", "reports", "reportsnew", "getFullReportDetails")
+        ]
+        if path_parts:
+            candidate = path_parts[-1]
+            if len(candidate) > 20:
+                report_name = candidate
 
-    return (base_url, "")
+    return {"base_url": base_url, "report_name": report_name, "case_filters": case_filters}

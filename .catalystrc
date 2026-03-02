@@ -1,0 +1,30 @@
+{
+  "defaults": {
+    "project": 1,
+    "env": 1
+  },
+  "actives": {
+    "project": 1,
+    "env": 1
+  },
+  "projects": [
+    {
+      "idx": 1,
+      "id": "32230000000011084",
+      "name": "Automation-Report-Downloader",
+      "domain": {
+        "id": "50039489581",
+        "name": "automation-report-downloader-60066541259.development"
+      },
+      "timezone": "Asia/Kolkata",
+      "env": [
+        {
+          "idx": 1,
+          "id": "60066541259",
+          "name": "Development",
+          "type": 3
+        }
+      ]
+    }
+  ]
+}

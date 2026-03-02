@@ -2,35 +2,129 @@
 """
 FastAPI web application for the Automation Report Downloader.
 
-Endpoints:
-  GET  /                     — Web UI
-  POST /api/jobs             — Start a new download job
-  GET  /api/jobs             — List all jobs
-  GET  /api/jobs/{id}        — Get job status + logs
-  WS   /ws/{job_id}          — WebSocket for real-time progress
-  GET  /api/download/{id}    — Download report as ZIP
-  GET  /api/session-status   — Check if saved cookies exist
-  POST /api/save-cookies     — Save authentication cookies
-  POST /api/clear-session    — Clear saved session
-  GET  /api/browsers         — List browsers for cookie extraction
-  POST /api/extract-cookies  — Extract cookies from local browser
+Multi-user with Zoho OAuth SSO:
+  - /auth/login, /auth/callback, /auth/logout  — Zoho SSO
+  - /api/*  — protected per-user endpoints
+  - /ws/*   — WebSocket progress streaming
+
+Falls back gracefully to manual cookie mode when Zoho OAuth
+is not configured (no client_id in config).
 """
 
 import asyncio
+import json
+import logging
+import os
+import secrets
 import shutil
 from pathlib import Path
+from typing import Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse
+import httpx
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import BaseModel
+from starlette.middleware.sessions import SessionMiddleware
 
 from src.config_loader import load_config
+from src.database import get_database
 from src.jobs import JobManager, get_job_manager
+from src.zoho_oauth import ZohoOAuth, OAuthError
+
+logger = logging.getLogger(__name__)
 
 config = load_config()
-manager = get_job_manager(config)
+db = get_database()
+manager = get_job_manager(config, db)
+zoho = ZohoOAuth(config)
 
 app = FastAPI(title="Automation Report Downloader")
+
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware  # noqa: E402
+
+app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=["*"])
+
+secret_key = os.environ.get("APP_SECRET_KEY", secrets.token_urlsafe(32))
+app.add_middleware(SessionMiddleware, secret_key=secret_key, max_age=7 * 86400)
+
+
+# ── Helpers ────────────────────────────────────────────────────────────
+
+def _get_user_id(request: Request) -> Optional[str]:
+    return request.session.get("user_id")
+
+
+def _ensure_user(request: Request) -> str:
+    """Return user_id, creating an anonymous session if needed.
+
+    This allows the app to work without Zoho login — users can
+    paste cookies manually and still get per-session isolation.
+    """
+    uid = request.session.get("user_id")
+    if uid:
+        return uid
+
+    anon_id = f"anon_{secrets.token_urlsafe(12)}"
+    request.session["user_id"] = anon_id
+    request.session["display_name"] = "Guest"
+    request.session["email"] = ""
+    db.upsert_user(
+        user_id=anon_id,
+        email=f"{anon_id}@local",
+        display_name="Guest",
+    )
+    return anon_id
+
+
+def _get_auth_manager(user_id: str):
+    from src.auth import AuthManager
+    return AuthManager(config, user_id=user_id, db=db)
+
+
+async def _try_acquire_qap_cookies(
+    access_token: str, user_id: str, qap_base_url: str = ""
+) -> dict[str, str]:
+    """Attempt to acquire QAP session cookies using the Zoho OAuth session.
+
+    Strategy: hit the QAP server with the Zoho access token as a Bearer
+    header and follow redirects. The SSO redirect chain typically sets
+    ``aalam_auth_key`` and ``JSESSIONID`` cookies. If that fails, try
+    injecting the token as a cookie param.
+
+    Returns acquired cookies or empty dict on failure.
+    """
+    if not qap_base_url:
+        return {}
+
+    cookies_out: dict[str, str] = {}
+    headers = {"Authorization": f"Bearer {access_token}"}
+
+    try:
+        async with httpx.AsyncClient(
+            verify=False, timeout=30.0, follow_redirects=True, max_redirects=10
+        ) as client:
+            resp = await client.get(f"{qap_base_url}/Qap/", headers=headers)
+            for cookie in resp.cookies.jar:
+                cookies_out[cookie.name] = cookie.value
+
+            if "JSESSIONID" not in cookies_out:
+                resp2 = await client.get(
+                    f"{qap_base_url}/Qap/",
+                    cookies={"IAM_TOKEN": access_token},
+                )
+                for cookie in resp2.cookies.jar:
+                    cookies_out[cookie.name] = cookie.value
+    except Exception as e:
+        logger.warning("QAP auto-cookie acquisition failed: %s", e)
+
+    if cookies_out:
+        auth = _get_auth_manager(user_id)
+        auth.save_cookies(cookies_out)
+        logger.info(
+            "Auto-acquired %d QAP cookies for user %s", len(cookies_out), user_id
+        )
+
+    return cookies_out
 
 
 # ── Request models ─────────────────────────────────────────────────────
@@ -42,7 +136,7 @@ class JobRequest(BaseModel):
 
 
 class CookieRequest(BaseModel):
-    cookies: str  # raw cookie string or JSON
+    cookies: str
 
 
 class BrowserExtractRequest(BaseModel):
@@ -52,23 +146,100 @@ class BrowserExtractRequest(BaseModel):
 
 # ── Web UI ─────────────────────────────────────────────────────────────
 
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
+
+
 @app.get("/", response_class=HTMLResponse)
-async def index():
+async def index(request: Request):
     return Path("templates/index.html").read_text(encoding="utf-8")
+
+
+# ── Zoho OAuth routes ──────────────────────────────────────────────────
+
+@app.get("/auth/login")
+async def auth_login(request: Request):
+    if not zoho.is_configured:
+        return RedirectResponse("/")
+
+    url, state = zoho.get_auth_url()
+    request.session["oauth_state"] = state
+    return RedirectResponse(url)
+
+
+@app.get("/auth/callback")
+async def auth_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    if error:
+        logger.warning("OAuth error: %s", error)
+        return RedirectResponse("/?auth_error=" + error)
+
+    if not code:
+        return RedirectResponse("/?auth_error=no_code")
+
+    saved_state = request.session.pop("oauth_state", "")
+    if state != saved_state:
+        logger.warning("OAuth state mismatch")
+        return RedirectResponse("/?auth_error=state_mismatch")
+
+    try:
+        tokens = zoho.exchange_code(code)
+        user_info = zoho.get_user_info(tokens.access_token)
+    except OAuthError as e:
+        logger.error("OAuth flow failed: %s", e)
+        return RedirectResponse("/?auth_error=token_exchange")
+
+    user_id = user_info.zuid or user_info.email
+    db.upsert_user(
+        user_id=user_id,
+        email=user_info.email,
+        display_name=user_info.display_name,
+        zuid=user_info.zuid,
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
+    )
+
+    request.session["user_id"] = user_id
+    request.session["email"] = user_info.email
+    request.session["display_name"] = user_info.display_name
+
+    return RedirectResponse("/")
+
+
+@app.get("/auth/logout")
+async def auth_logout(request: Request):
+    request.session.clear()
+    return RedirectResponse("/")
+
+
+@app.get("/auth/me")
+async def auth_me(request: Request):
+    user_id = _get_user_id(request)
+    is_zoho = user_id and not user_id.startswith("anon_")
+    return {
+        "authenticated": bool(user_id),
+        "zoho_signed_in": bool(is_zoho),
+        "user_id": user_id or "",
+        "email": request.session.get("email", "") if user_id else "",
+        "display_name": request.session.get("display_name", "Guest") if user_id else "",
+        "oauth_configured": zoho.is_configured,
+    }
 
 
 # ── Job endpoints ──────────────────────────────────────────────────────
 
 @app.post("/api/jobs")
-async def create_job(req: JobRequest):
-    from src.auth import AuthManager
-    auth = AuthManager(config)
+async def create_job(req: JobRequest, request: Request):
+    user_id = _ensure_user(request)
+
+    auth = _get_auth_manager(user_id)
     cookies = auth.get_cookies()
 
     if not cookies:
         return {"error": "No authentication cookies. Please save cookies first."}
 
     job = manager.create_job(
+        user_id=user_id,
         report_url=req.report_url,
         base_url=req.base_url,
         report_name=req.report_name,
@@ -78,12 +249,13 @@ async def create_job(req: JobRequest):
 
 
 @app.get("/api/jobs")
-async def list_jobs():
-    return {"jobs": manager.list_jobs()}
+async def list_jobs(request: Request):
+    user_id = _ensure_user(request)
+    return {"jobs": manager.list_jobs(user_id)}
 
 
 @app.get("/api/jobs/{job_id}")
-async def get_job(job_id: str):
+async def get_job(job_id: str, request: Request):
     job = manager.get_job(job_id)
     if not job:
         return {"error": "Job not found"}
@@ -104,11 +276,15 @@ async def get_job(job_id: str):
 async def download_report(job_id: str):
     job = manager.get_job(job_id)
     if not job:
-        return {"error": "Job not found"}
-    if not job.output_dir:
-        return {"error": "Report not ready yet"}
+        db_job = db.get_job(job_id)
+        if not db_job or not db_job.get("output_dir"):
+            return {"error": "Job not found"}
+        output_dir = Path(db_job["output_dir"])
+    else:
+        if not job.output_dir:
+            return {"error": "Report not ready yet"}
+        output_dir = Path(job.output_dir)
 
-    output_dir = Path(job.output_dir)
     zip_path = Path(f"{output_dir}.zip")
 
     if not zip_path.exists():
@@ -124,12 +300,12 @@ async def download_report(job_id: str):
     )
 
 
-# ── Auth endpoints ─────────────────────────────────────────────────────
+# ── Auth / Cookie endpoints ───────────────────────────────────────────
 
 @app.get("/api/session-status")
-async def session_status():
-    from src.auth import AuthManager
-    auth = AuthManager(config)
+async def session_status(request: Request):
+    user_id = _ensure_user(request)
+    auth = _get_auth_manager(user_id)
     cookies = auth.get_cookies()
     return {
         "has_session": auth.has_saved_session(),
@@ -139,14 +315,12 @@ async def session_status():
 
 
 @app.post("/api/save-cookies")
-async def save_cookies(req: CookieRequest):
-    from src.auth import AuthManager
-    auth = AuthManager(config)
+async def save_cookies(req: CookieRequest, request: Request):
+    user_id = _ensure_user(request)
 
+    auth = _get_auth_manager(user_id)
     raw = req.cookies.strip()
 
-    # Try JSON first
-    import json
     try:
         cookies = json.loads(raw)
         if isinstance(cookies, dict):
@@ -156,10 +330,9 @@ async def save_cookies(req: CookieRequest):
     except json.JSONDecodeError:
         pass
 
-    # Fall back to cookie-string parsing
     cookies = auth.parse_cookie_string(raw)
     if not cookies:
-        return {"success": False, "message": "Could not parse cookies. Paste the Cookie header value."}
+        return {"success": False, "message": "Could not parse cookies."}
 
     auth.save_cookies(cookies)
     valid, msg = auth.validate_cookies(cookies)
@@ -167,24 +340,53 @@ async def save_cookies(req: CookieRequest):
 
 
 @app.post("/api/clear-session")
-async def clear_session():
-    from src.auth import AuthManager
-    auth = AuthManager(config)
+async def clear_session(request: Request):
+    user_id = _ensure_user(request)
+    auth = _get_auth_manager(user_id)
     auth.clear_session()
-    return {"message": "Session cleared."}
+    return {"message": "QAP cookies cleared."}
+
+
+@app.post("/api/acquire-qap-cookies")
+async def acquire_qap_cookies(request: Request):
+    """Try to auto-acquire QAP cookies using the Zoho OAuth token."""
+    user_id = _ensure_user(request)
+
+    user = db.get_user(user_id)
+    if not user or not user.get("access_token"):
+        return {"success": False, "message": "No Zoho token available. Please sign in again."}
+
+    body = await request.json() if request.headers.get("content-type", "").startswith("application/json") else {}
+    qap_url = body.get("qap_base_url", "")
+
+    if not qap_url:
+        return {"success": False, "message": "Provide a QAP base URL to acquire cookies for."}
+
+    cookies = await _try_acquire_qap_cookies(user["access_token"], user_id, qap_url)
+    if cookies:
+        from src.auth import AuthManager
+        valid, msg = AuthManager.validate_cookies(cookies)
+        return {
+            "success": True,
+            "cookie_count": len(cookies),
+            "valid": valid,
+            "message": msg,
+        }
+    return {"success": False, "message": "Could not acquire QAP cookies automatically. Please paste them manually."}
 
 
 @app.get("/api/browsers")
-async def available_browsers():
-    from src.auth import AuthManager
-    auth = AuthManager(config)
+async def available_browsers(request: Request):
+    user_id = _ensure_user(request)
+    auth = _get_auth_manager(user_id)
     return {"browsers": auth.get_available_browsers()}
 
 
 @app.post("/api/extract-cookies")
-async def extract_cookies(req: BrowserExtractRequest):
-    from src.auth import AuthManager
-    auth = AuthManager(config)
+async def extract_cookies(req: BrowserExtractRequest, request: Request):
+    user_id = _ensure_user(request)
+
+    auth = _get_auth_manager(user_id)
     cookies = auth.import_from_browser(req.domain, req.browser)
     if cookies:
         valid, msg = auth.validate_cookies(cookies)

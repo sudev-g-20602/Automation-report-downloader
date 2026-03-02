@@ -14,6 +14,9 @@ build/
 # Session data (contains auth tokens — DO NOT commit)
 .session/
 
+# SQLite database (user data, jobs)
+data/
+
 # Downloaded reports
 reports/
 
@@ -29,3 +32,9 @@ Thumbs.db
 
 # Environment
 .env
+
+# Catalyst (contains project credentials after init)
+.catalyst/
+
+# Docker image archives
+*.tar

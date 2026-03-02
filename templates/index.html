@@ -1,13 +1,18 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>QAP Report Downloader</title>
+    <script>
+    (function(){var t=localStorage.getItem('qap-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);})();
+    </script>
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-        :root {
+        :root { --radius: 12px; --radius-sm: 8px; }
+
+        [data-theme="dark"] {
             --bg-primary: #0a0e17;
             --bg-secondary: #111827;
             --bg-card: #1a2233;
@@ -22,8 +27,43 @@
             --warning: #f59e0b;
             --error: #ef4444;
             --info: #38bdf8;
-            --radius: 12px;
-            --radius-sm: 8px;
+            --header-bg: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+            --btn-gradient: linear-gradient(135deg, #3b82f6, #2563eb);
+            --btn-hover: linear-gradient(135deg, #2563eb, #1d4ed8);
+            --btn-shadow: rgba(59, 130, 246, 0.3);
+            --success-gradient: linear-gradient(135deg, #10b981, #059669);
+            --success-shadow: rgba(16, 185, 129, 0.3);
+            --logo-gradient: linear-gradient(135deg, #3b82f6, #8b5cf6);
+            --progress-gradient: linear-gradient(90deg, #3b82f6, #8b5cf6);
+            --spinner-bg: rgba(255,255,255,0.3);
+            --spinner-color: white;
+        }
+
+        [data-theme="light"] {
+            --bg-primary: #f1f5f9;
+            --bg-secondary: #e2e8f0;
+            --bg-card: #ffffff;
+            --bg-input: #f8fafc;
+            --border: #cbd5e1;
+            --border-focus: #3b82f6;
+            --text-primary: #1e293b;
+            --text-secondary: #475569;
+            --text-muted: #94a3b8;
+            --accent: #2563eb;
+            --success: #059669;
+            --warning: #d97706;
+            --error: #dc2626;
+            --info: #0284c7;
+            --header-bg: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%);
+            --btn-gradient: linear-gradient(135deg, #2563eb, #1d4ed8);
+            --btn-hover: linear-gradient(135deg, #1d4ed8, #1e40af);
+            --btn-shadow: rgba(37, 99, 235, 0.25);
+            --success-gradient: linear-gradient(135deg, #059669, #047857);
+            --success-shadow: rgba(5, 150, 105, 0.25);
+            --logo-gradient: linear-gradient(135deg, #2563eb, #7c3aed);
+            --progress-gradient: linear-gradient(90deg, #2563eb, #7c3aed);
+            --spinner-bg: rgba(0,0,0,0.15);
+            --spinner-color: #1e293b;
         }
 
         body {
@@ -35,7 +75,7 @@
         }
 
         .header {
-            background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+            background: var(--header-bg);
             border-bottom: 1px solid var(--border);
             padding: 1.5rem 2rem;
         }
@@ -49,7 +89,7 @@
         .logo { display: flex; align-items: center; gap: 0.75rem; }
         .logo-icon {
             width: 40px; height: 40px;
-            background: linear-gradient(135deg, var(--accent), #8b5cf6);
+            background: var(--logo-gradient);
             border-radius: 10px;
             display: flex; align-items: center; justify-content: center;
         }
@@ -112,12 +152,12 @@
             transition: all 0.2s; white-space: nowrap;
         }
         .btn-primary {
-            background: linear-gradient(135deg, var(--accent), #2563eb); color: white;
+            background: var(--btn-gradient); color: white;
         }
         .btn-primary:hover:not(:disabled) {
-            background: linear-gradient(135deg, #2563eb, #1d4ed8);
+            background: var(--btn-hover);
             transform: translateY(-1px);
-            box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+            box-shadow: 0 4px 12px var(--btn-shadow);
         }
         .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
         .btn-secondary {
@@ -127,14 +167,14 @@
         .btn-secondary:hover { background: var(--bg-card); color: var(--text-primary); }
         .btn-sm { padding: 0.5rem 1rem; font-size: 0.8rem; }
         .btn-success {
-            background: linear-gradient(135deg, var(--success), #059669); color: white;
+            background: var(--success-gradient); color: white;
         }
         .btn-success:hover {
             transform: translateY(-1px);
-            box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+            box-shadow: 0 4px 12px var(--success-shadow);
         }
-        .btn-danger { background: rgba(239, 68, 68, 0.15); color: var(--error); border: 1px solid rgba(239, 68, 68, 0.3); }
-        .btn-danger:hover { background: rgba(239, 68, 68, 0.25); }
+        .btn-danger { background: color-mix(in srgb, var(--error) 15%, transparent); color: var(--error); border: 1px solid color-mix(in srgb, var(--error) 30%, transparent); }
+        .btn-danger:hover { background: color-mix(in srgb, var(--error) 25%, transparent); }
 
         .actions-row { display: flex; gap: 0.5rem; margin-top: 1rem; flex-wrap: wrap; }
 
@@ -143,9 +183,9 @@
             padding: 0.35rem 0.75rem; border-radius: 20px;
             font-size: 0.75rem; font-weight: 600;
         }
-        .cookie-status.valid { background: rgba(16,185,129,0.15); color: var(--success); }
-        .cookie-status.invalid { background: rgba(239,68,68,0.15); color: var(--error); }
-        .cookie-status.none { background: rgba(100,116,139,0.15); color: var(--text-muted); }
+        .cookie-status.valid { background: color-mix(in srgb, var(--success) 15%, transparent); color: var(--success); }
+        .cookie-status.invalid { background: color-mix(in srgb, var(--error) 15%, transparent); color: var(--error); }
+        .cookie-status.none { background: color-mix(in srgb, var(--text-muted) 15%, transparent); color: var(--text-muted); }
 
         /* Collapsible cookie section */
         .cookie-toggle {
@@ -166,7 +206,7 @@
         }
         .progress-bar {
             height: 100%;
-            background: linear-gradient(90deg, var(--accent), #8b5cf6);
+            background: var(--progress-gradient);
             border-radius: 20px; transition: width 0.5s ease; width: 0%;
         }
         .progress-info {
@@ -203,12 +243,12 @@
         }
         .result-banner.show { display: flex; }
         .result-banner.success {
-            background: linear-gradient(135deg, rgba(16,185,129,0.1), rgba(16,185,129,0.05));
-            border: 1px solid rgba(16,185,129,0.3);
+            background: color-mix(in srgb, var(--success) 8%, transparent);
+            border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);
         }
         .result-banner.failed {
-            background: linear-gradient(135deg, rgba(239,68,68,0.1), rgba(239,68,68,0.05));
-            border: 1px solid rgba(239,68,68,0.3);
+            background: color-mix(in srgb, var(--error) 8%, transparent);
+            border: 1px solid color-mix(in srgb, var(--error) 30%, transparent);
         }
         .result-text { font-size: 0.9rem; font-weight: 500; }
         .result-banner.success .result-text { color: var(--success); }
@@ -232,19 +272,49 @@
             padding: 0.25rem 0.65rem; border-radius: 20px;
             font-size: 0.7rem; font-weight: 600; text-transform: uppercase;
         }
-        .status-pill.completed { background: rgba(16,185,129,0.15); color: var(--success); }
-        .status-pill.failed { background: rgba(239,68,68,0.15); color: var(--error); }
-        .status-pill.running { background: rgba(59,130,246,0.15); color: var(--accent); animation: pulse 1.5s ease-in-out infinite; }
+        .status-pill.completed { background: color-mix(in srgb, var(--success) 15%, transparent); color: var(--success); }
+        .status-pill.failed { background: color-mix(in srgb, var(--error) 15%, transparent); color: var(--error); }
+        .status-pill.running { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); animation: pulse 1.5s ease-in-out infinite; }
         @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
 
         .empty-state { text-align: center; padding: 2rem; color: var(--text-muted); }
         .footer { text-align: center; padding: 2rem; color: var(--text-muted); font-size: 0.75rem; }
         .spinner {
             display: inline-block; width: 16px; height: 16px;
-            border: 2px solid rgba(255,255,255,0.3); border-top-color: white;
+            border: 2px solid var(--spinner-bg); border-top-color: var(--spinner-color);
             border-radius: 50%; animation: spin 0.6s linear infinite;
         }
         @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* User info */
+        .user-info {
+            display: flex; align-items: center; gap: 0.5rem;
+        }
+        .user-name {
+            font-size: 0.82rem; color: var(--text-primary); font-weight: 500;
+            max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .user-email { font-size: 0.7rem; color: var(--text-muted); }
+        .btn-logout {
+            background: var(--bg-card); border: 1px solid var(--border); color: var(--text-muted);
+            padding: 0.3rem 0.6rem; border-radius: var(--radius-sm); cursor: pointer;
+            font-size: 0.75rem; transition: all 0.2s;
+        }
+        .btn-logout:hover { color: var(--error); border-color: var(--error); }
+
+        /* Theme toggle */
+        .theme-toggle {
+            background: var(--bg-card); border: 1px solid var(--border); color: var(--text-primary);
+            padding: 0.4rem 0.75rem; border-radius: var(--radius-sm); cursor: pointer;
+            font-size: 0.8rem; display: flex; align-items: center; gap: 0.4rem;
+            transition: border-color 0.2s, background 0.2s;
+        }
+        .theme-toggle:hover { border-color: var(--accent); }
+        .theme-icon { font-size: 1rem; line-height: 1; }
+
+        /* Smooth color transitions */
+        body, .header, .card, .text-input, .text-area, .log-console, .btn-secondary,
+        .session-badge, .cookie-status { transition: background 0.25s, color 0.25s, border-color 0.25s; }
 
         @media (max-width: 640px) {
             .input-row { flex-direction: column; }
@@ -270,9 +340,17 @@
                     <span>Automation Test Reports</span>
                 </div>
             </div>
-            <div class="session-badge" id="sessionBadge">
-                <div class="session-dot" id="sessionDot"></div>
-                <span id="sessionText">Checking...</span>
+            <div style="display:flex;align-items:center;gap:0.6rem;">
+                <button class="theme-toggle" onclick="toggleTheme()" title="Toggle light/dark mode">
+                    <span class="theme-icon" id="themeIcon">&#9790;</span>
+                    <span id="themeLabel">Light</span>
+                </button>
+                <div id="userArea">
+                    <div class="session-badge" id="sessionBadge">
+                        <div class="session-dot" id="sessionDot"></div>
+                        <span id="sessionText">Checking...</span>
+                    </div>
+                </div>
             </div>
         </div>
     </header>
@@ -289,8 +367,34 @@
             </div>
             <div class="cookie-section" id="cookieSection">
                 <div class="card-body">
+                    <!-- Zoho SSO option (shown when OAuth is configured) -->
+                    <div id="ssoSection" style="display:none; margin-bottom:1.5rem; padding-bottom:1.5rem; border-bottom:1px solid var(--border);">
+                        <label class="form-label">Zoho SSO</label>
+                        <div id="ssoPrompt" style="display:none;">
+                            <p class="form-hint" style="margin-bottom:0.5rem;">Sign in with your Zoho account to auto-acquire QAP cookies.</p>
+                            <a href="/auth/login" class="btn btn-primary btn-sm" style="text-decoration:none;">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+                                Sign in with Zoho
+                            </a>
+                        </div>
+                        <div id="autoAcquireGroup" style="display:none;">
+                            <p class="form-hint" style="margin-bottom:0.5rem;">
+                                Enter the QAP server URL and we'll try to get cookies using your Zoho session.
+                            </p>
+                            <div class="input-row">
+                                <div class="form-group" style="flex:3">
+                                    <input type="text" class="text-input" id="qapBaseUrl" placeholder="https://crmqa-u22-18.csez.zohocorpin.com:8443" />
+                                </div>
+                                <div class="form-group" style="flex:0 0 auto; display:flex; align-items:flex-end;">
+                                    <button class="btn btn-primary btn-sm" onclick="acquireQapCookies()">Acquire Cookies</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Manual cookie entry (always available) -->
                     <div class="form-group">
-                        <label class="form-label">Paste Cookies</label>
+                        <label class="form-label">Paste Cookies Manually</label>
                         <textarea class="text-area" id="cookieInput"
                             placeholder="Paste your Cookie header here... (from DevTools > Network > Copy as cURL > extract the -b or Cookie: value)"></textarea>
                         <p class="form-hint">
@@ -299,8 +403,7 @@
                     </div>
                     <div class="actions-row">
                         <button class="btn btn-primary btn-sm" onclick="saveCookies()">Save Cookies</button>
-                        <button class="btn btn-secondary btn-sm" onclick="extractBrowserCookies()">Auto-detect from Chrome</button>
-                        <button class="btn btn-danger btn-sm" onclick="clearSession()">Clear Session</button>
+                        <button class="btn btn-danger btn-sm" onclick="clearQapCookies()">Clear QAP Cookies</button>
                     </div>
                 </div>
             </div>
@@ -384,15 +487,69 @@
         let currentJobId = null;
         let ws = null;
 
+        function _applyThemeUI() {
+            const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+            document.getElementById('themeIcon').innerHTML = isDark ? '&#9790;' : '&#9728;';
+            document.getElementById('themeLabel').textContent = isDark ? 'Light' : 'Dark';
+        }
+        function toggleTheme() {
+            const cur = document.documentElement.getAttribute('data-theme');
+            const next = cur === 'light' ? 'dark' : 'light';
+            document.documentElement.setAttribute('data-theme', next);
+            localStorage.setItem('qap-theme', next);
+            _applyThemeUI();
+        }
+
+        let currentUser = null;
+
         document.addEventListener('DOMContentLoaded', () => {
-            checkSession();
-            refreshJobs();
+            _applyThemeUI();
+            checkAuth();
             const urlInput = document.getElementById('reportUrl');
             urlInput.addEventListener('keydown', e => {
                 if (e.key === 'Enter') startDownload();
             });
             urlInput.addEventListener('input', () => parseUrlPreview());
         });
+
+        async function checkAuth() {
+            try {
+                const res = await fetch('/auth/me');
+                const data = await res.json();
+                currentUser = data;
+                const userArea = document.getElementById('userArea');
+                const ssoSection = document.getElementById('ssoSection');
+                const ssoPrompt = document.getElementById('ssoPrompt');
+                const autoAcquire = document.getElementById('autoAcquireGroup');
+
+                if (data.oauth_configured) {
+                    ssoSection.style.display = 'block';
+                }
+
+                if (data.zoho_signed_in) {
+                    const name = data.display_name || data.email || 'User';
+                    userArea.innerHTML = `
+                        <div class="user-info">
+                            <div>
+                                <div class="user-name">${escapeHtml(name)}</div>
+                                <div class="user-email">${escapeHtml(data.email)}</div>
+                            </div>
+                            <button class="btn-logout" onclick="window.location='/auth/logout'" title="Sign out">Logout</button>
+                        </div>`;
+                    ssoPrompt.style.display = 'none';
+                    autoAcquire.style.display = 'block';
+                } else if (data.oauth_configured) {
+                    ssoPrompt.style.display = 'block';
+                    autoAcquire.style.display = 'none';
+                }
+
+                checkSession();
+                refreshJobs();
+            } catch {
+                checkSession();
+                refreshJobs();
+            }
+        }
 
         // ── Auth ──────────────────────────────────────────────────────
 
@@ -458,37 +615,32 @@
             }
         }
 
-        async function extractBrowserCookies() {
-            const reportUrl = document.getElementById('reportUrl').value.trim();
-            let domain = '';
-            try { domain = new URL(reportUrl).hostname; } catch {}
-            if (!domain) {
-                domain = prompt('Enter the QAP server domain (e.g. crmqa-u22-20.csez.zohocorpin.com):');
-                if (!domain) return;
-            }
+        async function clearQapCookies() {
+            await fetch('/api/clear-session', { method: 'POST' });
+            checkSession();
+            addLog('info', 'QAP cookies cleared.');
+        }
 
+        async function acquireQapCookies() {
+            const url = document.getElementById('qapBaseUrl').value.trim();
+            if (!url) { document.getElementById('qapBaseUrl').focus(); return; }
+            addLog('info', 'Attempting to acquire QAP cookies via Zoho session...');
             try {
-                const res = await fetch('/api/extract-cookies', {
+                const res = await fetch('/api/acquire-qap-cookies', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ domain, browser: 'chrome' }),
+                    body: JSON.stringify({ qap_base_url: url }),
                 });
                 const data = await res.json();
                 if (data.success) {
-                    addLog('success', `Extracted ${data.cookie_count} cookies from Chrome.`);
+                    addLog('success', `Acquired ${data.cookie_count} cookies. ${data.message}`);
                     checkSession();
                 } else {
-                    addLog('warning', data.message || 'No cookies found.');
+                    addLog('warning', data.message || 'Auto-acquisition failed. Paste cookies manually.');
                 }
             } catch (e) {
-                addLog('error', 'Cookie extraction failed: ' + e.message);
+                addLog('error', 'Cookie acquisition failed: ' + e.message);
             }
-        }
-
-        async function clearSession() {
-            await fetch('/api/clear-session', { method: 'POST' });
-            checkSession();
-            addLog('info', 'Session cleared.');
         }
 
         // ── URL Parsing ────────────────────────────────────────────────

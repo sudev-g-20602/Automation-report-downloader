@@ -1,10 +1,11 @@
 """
 Authentication module — manages cookie-based auth for QAP APIs.
 
-Supports three strategies:
-1. Saved session — load cookies from a previous run.
-2. Browser extraction — pull cookies from the user's Chrome/Edge/Brave.
-3. Manual input — user pastes cookies directly (used on Catalyst / remote).
+Supports two operating modes:
+  - **Per-user (web)**: cookies stored in SQLite via Database, keyed by user_id.
+  - **File-based (CLI)**: cookies stored in .session/cookies.json (legacy).
+
+Also provides parsing helpers for raw cookie strings.
 """
 
 import json
@@ -32,52 +33,74 @@ USEFUL_COOKIES = {
 
 
 class AuthManager:
-    """Manages QAP authentication cookies."""
+    """Manages QAP authentication cookies.
 
-    def __init__(self, config: dict):
+    When *user_id* and *db* are provided the manager operates in per-user
+    mode (web), otherwise it falls back to the legacy file-based store
+    used by the CLI.
+    """
+
+    def __init__(self, config: dict, *, user_id: Optional[str] = None, db=None):
         self.config = config
-        session_dir = Path(config.get("auth", {}).get("session_dir", ".session"))
-        session_dir.mkdir(parents=True, exist_ok=True)
-        self.cookie_path = session_dir / "cookies.json"
+        self._user_id = user_id
+        self._db = db
+
+        if not self._is_per_user:
+            session_dir = Path(config.get("auth", {}).get("session_dir", ".session"))
+            session_dir.mkdir(parents=True, exist_ok=True)
+            self._cookie_path = session_dir / "cookies.json"
+
+    @property
+    def _is_per_user(self) -> bool:
+        return self._user_id is not None and self._db is not None
 
     # ── Public API ─────────────────────────────────────────────────────
 
     def has_saved_session(self) -> bool:
-        return self.cookie_path.exists()
+        if self._is_per_user:
+            return bool(self._db.get_user_cookies(self._user_id))
+        return self._cookie_path.exists()
 
     def get_cookies(self) -> dict[str, str]:
-        """Load the saved cookie jar. Returns empty dict if none found."""
-        if not self.cookie_path.exists():
+        """Load saved cookies. Returns empty dict if none."""
+        if self._is_per_user:
+            return self._db.get_user_cookies(self._user_id)
+
+        if not self._cookie_path.exists():
             return {}
         try:
-            with open(self.cookie_path) as f:
+            with open(self._cookie_path) as f:
                 cookies = json.load(f)
-            if not isinstance(cookies, dict):
-                return {}
-            return cookies
+            return cookies if isinstance(cookies, dict) else {}
         except (json.JSONDecodeError, OSError):
             return {}
 
     def save_cookies(self, cookies: dict[str, str]) -> None:
-        """Persist cookies to disk."""
-        with open(self.cookie_path, "w") as f:
+        if self._is_per_user:
+            self._db.save_user_cookies(self._user_id, cookies)
+            logger.info("Saved %d cookies for user %s", len(cookies), self._user_id)
+            return
+
+        with open(self._cookie_path, "w") as f:
             json.dump(cookies, f, indent=2)
-        logger.info("Saved %d cookies to %s", len(cookies), self.cookie_path)
+        logger.info("Saved %d cookies to %s", len(cookies), self._cookie_path)
 
     def clear_session(self) -> None:
-        if self.cookie_path.exists():
-            self.cookie_path.unlink()
+        if self._is_per_user:
+            self._db.clear_user_cookies(self._user_id)
+            logger.info("Cleared cookies for user %s", self._user_id)
+            return
+
+        if self._cookie_path.exists():
+            self._cookie_path.unlink()
             logger.info("Session cleared")
 
     def import_from_browser(self, domain: str, browser_name: str = "chrome") -> dict[str, str]:
-        """
-        Extract cookies for a domain from the user's browser.
-        Only works locally (not on Catalyst).
-        """
+        """Extract cookies for a domain from the user's browser (local only)."""
         try:
-            from .cookie_bridge import extract_cookies_for_url, detect_available_browsers
+            from .cookie_bridge import extract_cookies_for_url
         except ImportError:
-            logger.warning("cookie_bridge not available (missing cryptography lib?)")
+            logger.warning("cookie_bridge not available")
             return {}
 
         try:
@@ -102,18 +125,8 @@ class AuthManager:
 
     @staticmethod
     def parse_cookie_string(cookie_str: str) -> dict[str, str]:
-        """
-        Parse a raw Cookie header string or semicolon-separated cookies.
-
-        Accepts formats:
-          - "key1=value1; key2=value2; ..."
-          - Multiline "key=value" pairs
-          - curl -b style strings
-        """
         cookies = {}
-        cookie_str = cookie_str.strip()
-
-        for part in cookie_str.replace("\n", ";").split(";"):
+        for part in cookie_str.strip().replace("\n", ";").split(";"):
             part = part.strip()
             if "=" not in part:
                 continue
@@ -122,12 +135,10 @@ class AuthManager:
             value = value.strip().strip('"')
             if key:
                 cookies[key] = value
-
         return cookies
 
     @staticmethod
     def validate_cookies(cookies: dict[str, str]) -> tuple[bool, str]:
-        """Check that essential auth cookies are present."""
         missing = ESSENTIAL_COOKIES - set(cookies.keys())
         if missing:
             return False, f"Missing required cookies: {', '.join(sorted(missing))}"

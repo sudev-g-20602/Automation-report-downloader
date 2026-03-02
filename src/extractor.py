@@ -118,8 +118,17 @@ class ReportExtractor:
         client: QAPClient,
         report_name: str,
         on_progress: Optional[callable] = None,
+        case_filters: Optional[dict] = None,
     ) -> ReportData:
         result = ReportData(report_name=report_name, base_url=client.base_url)
+        filters = case_filters or {}
+        is_single_case = bool(filters.get("methodId") or filters.get("caseId"))
+
+        # For single-case URLs, default searchType to empty so we don't
+        # accidentally filter out the case by status.
+        api_filters = dict(filters)
+        if is_single_case and "searchType" not in api_filters:
+            api_filters["searchType"] = ""
 
         def _progress(step: str, msg: str, pct: float):
             if on_progress:
@@ -135,10 +144,14 @@ class ReportExtractor:
             logger.warning("Report metadata fetch failed: %s", e)
             _progress("extract", f"Warning: metadata fetch failed ({e})", 22)
 
+        search_type = api_filters.pop("searchType", "breakage")
+
         # Step 1: Row count
         _progress("extract", "Fetching report row count...", 25)
         try:
-            row_count_resp = client.get_report_row_count(report_name)
+            row_count_resp = client.get_report_row_count(
+                report_name, search_type=search_type, **api_filters,
+            )
             result.raw_responses["row_count"] = row_count_resp
             result.total_rows = _safe_int(row_count_resp)
         except Exception as e:
@@ -162,10 +175,13 @@ class ReportExtractor:
         except Exception as e:
             logger.warning("Distinct status fetch failed: %s", e)
 
-        # Step 4: Full report details (paginated)
-        _progress("extract", "Fetching full report details...", 35)
+        # Step 4: Full report details (paginated, with case filters)
+        label = "Fetching single case details..." if is_single_case else "Fetching full report details..."
+        _progress("extract", label, 35)
         try:
-            all_pages = client.get_all_report_details(report_name)
+            all_pages = client.get_all_report_details(
+                report_name, search_type=search_type, **api_filters,
+            )
             result.raw_responses["full_report"] = all_pages
             result.test_cases = self._parse_test_cases(all_pages, client.base_url, _progress)
         except Exception as e:

@@ -35,13 +35,18 @@ BANNER = """
 
 @click.group(invoke_without_command=True)
 @click.option("--config", "-c", default="config.yaml", help="Config file path")
-@click.option("--port", "-p", default=8000, help="Web server port")
+@click.option("--port", "-p", default=None, type=int, help="Web server port")
 @click.option("--host", default="127.0.0.1", help="Web server host")
 @click.pass_context
 def main(ctx, config, port, host):
     """Automation Report Downloader — extract QAP test reports."""
     ctx.ensure_object(dict)
     ctx.obj["config_path"] = config
+
+    # Catalyst sets X_ZOHO_CATALYST_LISTEN_PORT; fall back to 8000 otherwise
+    if port is None:
+        port = int(os.environ.get("X_ZOHO_CATALYST_LISTEN_PORT", 8000))
+
     ctx.obj["port"] = port
     ctx.obj["host"] = host
 

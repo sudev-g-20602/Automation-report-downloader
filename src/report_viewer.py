@@ -285,14 +285,50 @@ def _render_case_card(tc: TestCaseData, dir_name: str, case_path: Optional[Path]
 
 
 def _sanitize_steps_html(raw_html: str) -> str:
-    """Strip dangerous/layout-breaking tags for safe inline embedding."""
+    """Transform QAP steps HTML into clean, readable output.
+
+    The raw HTML from getStepsFromRemoteMachine contains:
+      - <script> / <style> / <link> tags (strip completely)
+      - <b class='show_hide'>Read More</b> + <pre class='content'> or <div class='content'>
+        blocks with huge API responses (convert to collapsible <details>)
+      - <img src='copy1.png' onclick='copyfun(...)'> buttons (remove)
+      - onclick/onload attributes (remove for safety)
+      - <font> tags for coloring actions/locators (keep for readability)
+      - <div class=AutomationLogging> for internal log lines (keep)
+      - <failure> tags marking failure points (keep)
+    """
     cleaned = raw_html
+
+    # 1. Strip script, style, link, head, meta, title tags and their content
     for tag in ("script", "style", "link", "head", "meta", "title"):
         cleaned = re.sub(rf'<{tag}[^>]*>.*?</{tag}>', '', cleaned, flags=re.DOTALL | re.IGNORECASE)
         cleaned = re.sub(rf'<{tag}[^>]*/?\s*>', '', cleaned, flags=re.IGNORECASE)
     for tag in ("html", "body"):
         cleaned = re.sub(rf'</?{tag}[^>]*>', '', cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r'<!DOCTYPE[^>]*>', '', cleaned, flags=re.IGNORECASE)
+
+    # 2. Remove <img> tags (copy icons, etc. that reference QAP-local assets)
+    cleaned = re.sub(r'<img[^>]*/?>', '', cleaned, flags=re.IGNORECASE)
+
+    # 3. Convert "Read More" + content blocks into collapsible <details>
+    #    Pattern: <b class='show_hide'> Read More </b><pre class='content'...>...</pre>
+    #    Also:    <b class='show_hide'> Read More </b><div class='content'>...</div>
+    def _collapse_content(m):
+        content = m.group(1).strip()
+        if len(content) > 500:
+            content = content[:500] + "\n... (truncated)"
+        return f'<details class="steps-detail"><summary>Read More</summary><pre class="steps-content-pre">{content}</pre></details>'
+
+    cleaned = re.sub(
+        r"""<b\s+class=['"]show_hide['"][^>]*>\s*Read\s+More\s*</b>\s*<(?:pre|div)\s+class=['"]content['"][^>]*>(.*?)</(?:pre|div)>""",
+        _collapse_content,
+        cleaned,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+
+    # 4. Remove remaining onclick / onload attributes (quoted and unquoted)
+    cleaned = re.sub(r'\s+(?:onclick|onload|onmouseover|onmouseout)\s*=\s*(?:["\'][^"\']*["\']|\S+)', '', cleaned, flags=re.IGNORECASE)
+
     return cleaned.strip()
 
 
@@ -314,13 +350,18 @@ def _nl2br(text: str) -> str:
 # ── HTML Template ─────────────────────────────────────────────────────────
 
 _HTML_TEMPLATE = r"""<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Report: {{REPORT_NAME}}</title>
+<script>
+(function(){var t=localStorage.getItem('report-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);})();
+</script>
 <style>
-:root {
+:root { --radius: 8px; }
+
+[data-theme="dark"] {
   --bg:        #0d1117;
   --surface:   #161b22;
   --surface2:  #1c2333;
@@ -335,7 +376,29 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   --pass-bg:   #122117;
   --skip:      #d29922;
   --skip-bg:   #2d2000;
-  --radius:    8px;
+  --img-bg:    #111;
+  --steps-bg:  #fff;
+  --steps-text:#222;
+}
+
+[data-theme="light"] {
+  --bg:        #f0f2f5;
+  --surface:   #ffffff;
+  --surface2:  #f6f8fa;
+  --border:    #d0d7de;
+  --text:      #1f2328;
+  --text2:     #656d76;
+  --accent:    #0969da;
+  --accent2:   #0550ae;
+  --fail:      #cf222e;
+  --fail-bg:   #ffebe9;
+  --pass:      #1a7f37;
+  --pass-bg:   #dafbe1;
+  --skip:      #9a6700;
+  --skip-bg:   #fff8c5;
+  --img-bg:    #e8e8e8;
+  --steps-bg:  #fff;
+  --steps-text:#222;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body {
@@ -422,7 +485,7 @@ a:hover { text-decoration: underline; }
 .empty { color: var(--text2); font-style: italic; font-size: 0.85rem; }
 
 /* Failure */
-.fail-msg { background: var(--fail-bg); border: 1px solid #5c1d1d; padding: 1rem; border-radius: var(--radius); margin-bottom: 0.75rem; font-size: 0.9rem; word-break: break-word; }
+.fail-msg { background: var(--fail-bg); border: 1px solid var(--fail); padding: 1rem; border-radius: var(--radius); margin-bottom: 0.75rem; font-size: 0.9rem; word-break: break-word; opacity: 0.95; }
 .fail-row { padding: 0.4rem 0; font-size: 0.88rem; border-bottom: 1px solid var(--border); }
 .fail-row:last-of-type { border-bottom: none; }
 .fail-screenshot { margin-top: 1rem; }
@@ -456,7 +519,7 @@ a:hover { text-decoration: underline; }
 .cap-step { color: var(--accent); font-weight: 600; }
 .slide-stack {
   position: relative; border: 1px solid var(--border); border-radius: var(--radius);
-  overflow: hidden; background: #111;
+  overflow: hidden; background: var(--img-bg);
 }
 .slide-stack .slide {
   position: absolute; top: 0; left: 0; width: 100%;
@@ -509,17 +572,39 @@ a:hover { text-decoration: underline; }
   background: none; border: none; color: var(--text2); font-size: 1.5rem;
   cursor: pointer; padding: 0 0.4rem; line-height: 1;
 }
-.steps-modal-close:hover { color: #f85149; }
+.steps-modal-close:hover { color: var(--fail); }
 .steps-modal-body {
   flex: 1; overflow-y: auto; padding: 1rem;
-  background: #fff; color: #222; font-size: 0.8rem; line-height: 1.5;
+  background: var(--steps-bg); color: var(--steps-text); font-size: 0.8rem; line-height: 1.5;
 }
-.steps-modal-body .AutomationLogging { color: #666; font-size: 0.76rem; }
+.steps-modal-body .AutomationLogging { color: #888; font-size: 0.78rem; margin: 0.3rem 0; padding: 0.2rem 0.4rem; border-left: 3px solid var(--border); }
 .steps-modal-body.grouped .AutomationLogging { display: none; }
 .steps-modal-body failure { background: #fdd; padding: 2px 6px; border-radius: 3px; font-weight: bold; color: #c00; }
 .steps-modal-body .content { display: none; }
 .steps-modal-body img { max-width: 100%; height: auto; }
 .steps-modal-body table { max-width: 100%; font-size: 0.75rem; }
+.steps-modal-body font[color] { font-weight: 500; }
+.steps-modal-body > div { margin: 0.15rem 0; line-height: 1.5; }
+.steps-detail { margin: 0.25rem 0 0.5rem 1rem; }
+.steps-detail summary {
+  cursor: pointer; color: var(--accent); font-size: 0.78rem; font-weight: 600;
+  padding: 0.15rem 0;
+}
+.steps-content-pre {
+  background: var(--surface2); border: 1px solid var(--border); border-radius: 4px;
+  padding: 0.5rem; margin: 0.25rem 0; font-size: 0.72rem; line-height: 1.4;
+  max-height: 200px; overflow: auto; white-space: pre-wrap; word-break: break-all;
+}
+
+/* Theme toggle */
+.theme-toggle {
+  background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+  padding: 0.3rem 0.7rem; border-radius: var(--radius); cursor: pointer; font-size: 0.82rem;
+  display: flex; align-items: center; gap: 0.35rem; white-space: nowrap;
+  transition: background 0.2s, border-color 0.2s;
+}
+.theme-toggle:hover { border-color: var(--accent); }
+.theme-toggle-icon { font-size: 1rem; line-height: 1; }
 
 /* Responsive */
 @media (max-width: 700px) {
@@ -531,8 +616,16 @@ a:hover { text-decoration: underline; }
 <body>
 
 <div class="header">
-  <h1>{{REPORT_NAME}}</h1>
-  <div class="header-meta">{{BASE_URL}} &middot; Downloaded {{DOWNLOAD_DATE}} &middot; {{TOTAL_CASES}} test cases</div>
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem">
+    <div style="flex:1;min-width:0">
+      <h1>{{REPORT_NAME}}</h1>
+      <div class="header-meta">{{BASE_URL}} &middot; Downloaded {{DOWNLOAD_DATE}} &middot; {{TOTAL_CASES}} test cases</div>
+    </div>
+    <button class="theme-toggle" onclick="toggleTheme()" title="Toggle light/dark mode">
+      <span class="theme-toggle-icon" id="themeIcon">&#9790;</span>
+      <span id="themeLabel">Light</span>
+    </button>
+  </div>
   <div class="stats">{{STATUS_BADGES}}</div>
 </div>
 
@@ -572,6 +665,21 @@ a:hover { text-decoration: underline; }
 </div>
 
 <script>
+/* ── Theme toggle ── */
+function _applyThemeUI() {
+  var isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+  document.getElementById('themeIcon').innerHTML = isDark ? '&#9790;' : '&#9728;';
+  document.getElementById('themeLabel').textContent = isDark ? 'Light' : 'Dark';
+}
+function toggleTheme() {
+  var cur = document.documentElement.getAttribute('data-theme');
+  var next = cur === 'light' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', next);
+  localStorage.setItem('report-theme', next);
+  _applyThemeUI();
+}
+_applyThemeUI();
+
 /* ── Populate status filter from actual data ── */
 (function() {
   const cards = document.querySelectorAll('.case-card');

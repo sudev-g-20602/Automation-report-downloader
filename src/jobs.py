@@ -2,7 +2,8 @@
 Job manager — runs report extraction in background threads with
 real-time progress streaming via callbacks.
 
-No browser dependencies — uses pure HTTP API calls.
+Jobs are persisted to SQLite (via Database) so they survive restarts.
+Each job is tied to a user_id for multi-user isolation.
 """
 
 import shutil
@@ -18,6 +19,7 @@ from typing import Callable, Optional
 
 from .auth import AuthManager
 from .config_loader import load_config
+from .database import Database, get_database
 from .extractor import ReportExtractor
 from .organizer import ReportOrganizer
 from .qap_client import QAPClient, parse_report_input
@@ -38,7 +40,7 @@ class JobStatus(str, Enum):
 @dataclass
 class JobProgress:
     timestamp: str
-    level: str  # info, success, warning, error, auth_required
+    level: str
     message: str
     step: str = ""
     progress: float = 0
@@ -47,9 +49,11 @@ class JobProgress:
 @dataclass
 class Job:
     id: str
+    user_id: str
     report_url: str
     report_name: str = ""
     base_url: str = ""
+    case_filters: dict = field(default_factory=dict)
     status: JobStatus = JobStatus.PENDING
     created_at: str = ""
     completed_at: str = ""
@@ -62,6 +66,7 @@ class Job:
     def to_dict(self) -> dict:
         return {
             "id": self.id,
+            "user_id": self.user_id,
             "report_url": self.report_url,
             "report_name": self.report_name,
             "status": self.status.value,
@@ -76,16 +81,22 @@ class Job:
 
 
 class JobManager:
-    """Manages background download jobs with progress streaming."""
+    """Manages background download jobs with progress streaming.
 
-    def __init__(self, config: dict):
+    In-memory ``jobs`` dict holds running/recent jobs for log streaming.
+    Job metadata is also persisted to SQLite for history across restarts.
+    """
+
+    def __init__(self, config: dict, db: Optional[Database] = None):
         self.config = config
+        self.db = db or get_database()
         self.jobs: dict[str, Job] = {}
         self._listeners: dict[str, list[Callable]] = {}
         self._lock = threading.Lock()
 
     def create_job(
         self,
+        user_id: str,
         report_url: str,
         base_url: str = "",
         report_name: str = "",
@@ -94,22 +105,33 @@ class JobManager:
         """Create and start a new report extraction job."""
         job_id = str(uuid.uuid4())[:8]
 
-        parsed_base, parsed_name = parse_report_input(report_url)
+        parsed = parse_report_input(report_url)
         if not base_url:
-            base_url = parsed_base
+            base_url = parsed["base_url"]
         if not report_name:
-            report_name = parsed_name
+            report_name = parsed["report_name"]
+        case_filters = parsed.get("case_filters", {})
 
         job = Job(
             id=job_id,
+            user_id=user_id,
             report_url=report_url,
             report_name=report_name,
             base_url=base_url,
+            case_filters=case_filters,
             created_at=datetime.now().isoformat(),
         )
 
         with self._lock:
             self.jobs[job_id] = job
+
+        self.db.create_job(
+            job_id=job_id,
+            user_id=user_id,
+            report_url=report_url,
+            report_name=report_name,
+            base_url=base_url,
+        )
 
         thread = threading.Thread(
             target=self._run_job,
@@ -122,8 +144,27 @@ class JobManager:
     def get_job(self, job_id: str) -> Optional[Job]:
         return self.jobs.get(job_id)
 
-    def list_jobs(self) -> list[dict]:
-        return [job.to_dict() for job in reversed(self.jobs.values())]
+    def list_jobs(self, user_id: str) -> list[dict]:
+        """Return jobs for a specific user.
+
+        Merges in-memory running jobs with persisted history.
+        """
+        persisted = self.db.list_user_jobs(user_id)
+        in_mem_ids = set()
+
+        result = []
+        with self._lock:
+            for job in reversed(list(self.jobs.values())):
+                if job.user_id == user_id:
+                    result.append(job.to_dict())
+                    in_mem_ids.add(job.id)
+
+        for row in persisted:
+            if row["id"] not in in_mem_ids:
+                result.append(row)
+
+        result.sort(key=lambda j: j.get("created_at", ""), reverse=True)
+        return result[:50]
 
     def add_listener(self, job_id: str, callback: Callable) -> None:
         with self._lock:
@@ -170,46 +211,59 @@ class JobManager:
             except Exception:
                 pass
 
+    def _persist_status(self, job: Job):
+        self.db.update_job(
+            job.id,
+            status=job.status.value,
+            output_dir=job.output_dir,
+            total_cases=job.total_cases,
+            extracted_cases=job.extracted_cases,
+            error_message=job.error_message,
+            completed_at=job.completed_at,
+        )
+
     def _run_job(self, job: Job, cookies: Optional[dict] = None):
         try:
-            # Step 1: Authentication
             job.status = JobStatus.AUTHENTICATING
             self._emit(job, "info", "Checking authentication...", "auth", 5)
 
-            auth = AuthManager(self.config)
-
-            if cookies:
-                auth.save_cookies(cookies)
-                self._emit(job, "info", "Using provided cookies.", "auth", 10)
-            elif auth.has_saved_session():
-                cookies = auth.get_cookies()
-                self._emit(job, "info", "Using saved session.", "auth", 10)
-            else:
-                self._emit(
-                    job, "auth_required",
-                    "No cookies found. Please provide authentication cookies.",
-                    "auth", 10,
+            if not cookies:
+                auth = AuthManager(
+                    self.config, user_id=job.user_id, db=self.db
                 )
-                job.status = JobStatus.AUTH_REQUIRED
-                return
+                if auth.has_saved_session():
+                    cookies = auth.get_cookies()
+                    self._emit(job, "info", "Using saved session.", "auth", 10)
+                else:
+                    self._emit(
+                        job, "auth_required",
+                        "No cookies found. Please provide authentication cookies.",
+                        "auth", 10,
+                    )
+                    job.status = JobStatus.AUTH_REQUIRED
+                    self._persist_status(job)
+                    return
+            else:
+                self._emit(job, "info", "Using provided cookies.", "auth", 10)
 
-            valid, msg = auth.validate_cookies(cookies)
+            valid, msg = AuthManager.validate_cookies(cookies)
             if not valid:
                 self._emit(job, "warning", msg, "auth", 12)
 
             self._emit(job, "success", "Authentication ready.", "auth", 15)
 
-            # Step 2: Build client
             if not job.base_url:
                 self._emit(job, "error", "No QAP server URL provided.", "auth", 15)
                 job.status = JobStatus.FAILED
                 job.error_message = "Missing base URL"
+                self._persist_status(job)
                 return
 
             if not job.report_name:
                 self._emit(job, "error", "Could not determine report name.", "auth", 15)
                 job.status = JobStatus.FAILED
                 job.error_message = "Missing report name"
+                self._persist_status(job)
                 return
 
             client = QAPClient(job.base_url, cookies, verify_ssl=False)
@@ -219,14 +273,23 @@ class JobManager:
                 "auth", 20,
             )
 
-            # Step 3: Extract
             job.status = JobStatus.EXTRACTING
+            self._persist_status(job)
             extractor = ReportExtractor(self.config)
+
+            if job.case_filters:
+                filter_desc = ", ".join(f"{k}={v}" for k, v in job.case_filters.items()
+                                        if k in ("caseId", "methodId"))
+                if filter_desc:
+                    self._emit(job, "info", f"Single-case mode: {filter_desc}", "extract", 22)
 
             def on_progress(step, msg, pct):
                 self._emit(job, "info", msg, step, pct)
 
-            report = extractor.extract(client, job.report_name, on_progress)
+            report = extractor.extract(
+                client, job.report_name, on_progress,
+                case_filters=job.case_filters or None,
+            )
             job.total_cases = len(report.test_cases)
             job.extracted_cases = len(report.test_cases)
 
@@ -236,20 +299,20 @@ class JobManager:
                 "extract", 75,
             )
 
-            # Step 4: Save
             job.status = JobStatus.SAVING
+            self._persist_status(job)
             self._emit(job, "info", "Saving report...", "save", 78)
 
             organizer = ReportOrganizer(self.config)
             output_dir = organizer.save_report(report, client, on_progress)
             job.output_dir = str(output_dir.resolve())
 
-            # Create ZIP
             shutil.make_archive(str(output_dir), "zip", str(output_dir.parent), output_dir.name)
             self._emit(job, "info", "ZIP archive created.", "save", 98)
 
             job.status = JobStatus.COMPLETED
             job.completed_at = datetime.now().isoformat()
+            self._persist_status(job)
             self._emit(
                 job, "success",
                 f"Done! {len(report.test_cases)} test cases saved.",
@@ -260,6 +323,7 @@ class JobManager:
             job.status = JobStatus.FAILED
             job.error_message = str(e)
             job.completed_at = datetime.now().isoformat()
+            self._persist_status(job)
             self._emit(job, "error", f"Job failed: {e}", "error", 0)
             logger.error("Job %s failed: %s", job.id, traceback.format_exc())
 
@@ -269,10 +333,10 @@ class JobManager:
 _manager: Optional[JobManager] = None
 
 
-def get_job_manager(config: dict = None) -> JobManager:
+def get_job_manager(config: dict = None, db: Database = None) -> JobManager:
     global _manager
     if _manager is None:
         if config is None:
             config = load_config()
-        _manager = JobManager(config)
+        _manager = JobManager(config, db)
     return _manager
