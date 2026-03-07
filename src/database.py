@@ -51,6 +51,11 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_user ON jobs(user_id);
+
+CREATE TABLE IF NOT EXISTS oauth_states (
+    state      TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -206,6 +211,39 @@ class Database:
             (user_id, limit),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+    # ── OAuth States ───────────────────────────────────────────────────
+
+    def save_oauth_state(self, state: str) -> None:
+        now = datetime.now().isoformat()
+        conn = self._get_conn()
+        conn.execute(
+            "INSERT OR REPLACE INTO oauth_states (state, created_at) VALUES (?, ?)",
+            (state, now),
+        )
+        conn.commit()
+
+    def pop_oauth_state(self, state: str) -> bool:
+        """Check if state exists and delete it. Returns True if valid."""
+        conn = self._get_conn()
+        row = conn.execute(
+            "SELECT state FROM oauth_states WHERE state=?", (state,)
+        ).fetchone()
+        if row:
+            conn.execute("DELETE FROM oauth_states WHERE state=?", (state,))
+            conn.commit()
+            return True
+        return False
+
+    def cleanup_old_oauth_states(self, max_age_minutes: int = 10) -> None:
+        """Remove states older than max_age_minutes."""
+        conn = self._get_conn()
+        conn.execute(
+            "DELETE FROM oauth_states WHERE created_at < datetime('now', ? || ' minutes')",
+            (f"-{max_age_minutes}",),
+        )
+        conn.commit()
 
 
 # ── Singleton ──────────────────────────────────────────────────────────

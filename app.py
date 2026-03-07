@@ -12,6 +12,7 @@ is not configured (no client_id in config).
 """
 
 import asyncio
+import fcntl
 import json
 import logging
 import os
@@ -38,31 +39,104 @@ db = get_database()
 manager = get_job_manager(config, db)
 zoho = ZohoOAuth(config)
 
-app = FastAPI(title="Automation Report Downloader")
+app = FastAPI(title="Aalam Report Downloader")
 
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware  # noqa: E402
 
 app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=["*"])
 
-secret_key = os.environ.get("APP_SECRET_KEY", secrets.token_urlsafe(32))
-app.add_middleware(SessionMiddleware, secret_key=secret_key, max_age=7 * 86400)
+def _stable_secret_key() -> str:
+    """Return a secret key that is consistent across all gunicorn workers.
+
+    Uses an exclusive file lock so concurrent worker startups never race.
+    """
+    for var in ("APP_SECRET_KEY", "SESSION_SECRET"):
+        val = os.environ.get(var)
+        if val:
+            return val
+
+    key_file = Path("data/.secret_key")
+    key_file.parent.mkdir(parents=True, exist_ok=True)
+    lock_file = key_file.with_suffix(".lock")
+
+    with open(lock_file, "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        try:
+            if not key_file.exists():
+                key_file.write_text(secrets.token_urlsafe(32))
+            return key_file.read_text().strip()
+        finally:
+            fcntl.flock(lf, fcntl.LOCK_UN)
+
+
+def _is_https() -> bool:
+    """Detect if running behind HTTPS (Catalyst, HTTPS_ONLY env, etc.)."""
+    return bool(
+        os.environ.get("HTTPS_ONLY")
+        or os.environ.get("X_ZOHO_CATALYST_LISTEN_PORT")
+    )
+
+
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=_stable_secret_key(),
+    max_age=7 * 86400,
+    same_site="none" if _is_https() else "lax",
+    https_only=_is_https(),
+)
+
+
+# ── Session-ID header middleware ───────────────────────────────────────
+# Starlette's SessionMiddleware stores data in a signed browser cookie.
+# On Catalyst (behind their HTTPS proxy) the Set-Cookie header can get
+# lost or the cookie may not round-trip.  As a robust fallback the
+# frontend stores the user-id in localStorage and sends it as
+# X-Session-Id on every request.  The middleware echoes it back so the
+# frontend can capture a newly-created id.
+
+_SESSION_HEADER = "X-Session-Id"
+
+
+@app.middleware("http")
+async def session_id_header(request: Request, call_next):
+    response = await call_next(request)
+    uid = request.session.get("user_id") or getattr(request.state, "_uid", None)
+    if uid:
+        response.headers[_SESSION_HEADER] = uid
+        response.headers["Access-Control-Expose-Headers"] = _SESSION_HEADER
+    return response
 
 
 # ── Helpers ────────────────────────────────────────────────────────────
 
 def _get_user_id(request: Request) -> Optional[str]:
-    return request.session.get("user_id")
+    uid = request.session.get("user_id")
+    if uid:
+        return uid
+    return request.headers.get(_SESSION_HEADER) or None
 
 
 def _ensure_user(request: Request) -> str:
     """Return user_id, creating an anonymous session if needed.
 
-    This allows the app to work without Zoho login — users can
-    paste cookies manually and still get per-session isolation.
+    Checks three sources in order:
+      1. Starlette session cookie (normal path)
+      2. X-Session-Id header sent by the frontend (Catalyst fallback)
+      3. Creates a new anonymous user as last resort
     """
     uid = request.session.get("user_id")
     if uid:
         return uid
+
+    header_id = request.headers.get(_SESSION_HEADER)
+    if header_id:
+        user = db.get_user(header_id)
+        if user:
+            request.session["user_id"] = header_id
+            request.session["display_name"] = user.get("display_name", "Guest")
+            request.session["email"] = user.get("email", "")
+            request.state._uid = header_id
+            return header_id
 
     anon_id = f"anon_{secrets.token_urlsafe(12)}"
     request.session["user_id"] = anon_id
@@ -73,6 +147,7 @@ def _ensure_user(request: Request) -> str:
         email=f"{anon_id}@local",
         display_name="Guest",
     )
+    request.state._uid = anon_id
     return anon_id
 
 
@@ -139,6 +214,10 @@ class CookieRequest(BaseModel):
     cookies: str
 
 
+class AccessTokenRequest(BaseModel):
+    access_token: str
+
+
 class BrowserExtractRequest(BaseModel):
     domain: str
     browser: str = "chrome"
@@ -152,7 +231,39 @@ async def health():
 
 
 @app.get("/", response_class=HTMLResponse)
-async def index(request: Request):
+async def index(request: Request, code: str = "", state: str = "", error: str = ""):
+    # Handle OAuth callback at root
+    if code or error:
+        if error:
+            logger.warning("OAuth error: %s", error)
+            return RedirectResponse("/?auth_error=" + error)
+        # Validate state from DB (session cookies may not survive proxy redirects)
+        if not state or not db.pop_oauth_state(state):
+            logger.warning("OAuth state mismatch or expired")
+            return RedirectResponse("/?auth_error=state_mismatch")
+        try:
+            tokens = zoho.exchange_code(code)
+            user_info = zoho.get_user_info(tokens.access_token)
+        except OAuthError as e:
+            logger.error("OAuth flow failed: %s", e)
+            return RedirectResponse("/?auth_error=token_exchange")
+
+        user_id = user_info.zuid or user_info.email
+        db.upsert_user(
+            user_id=user_id,
+            email=user_info.email,
+            display_name=user_info.display_name,
+            zuid=user_info.zuid,
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
+        )
+        request.session["user_id"] = user_id
+        request.session["email"] = user_info.email
+        request.session["display_name"] = user_info.display_name
+        request.state._uid = user_id
+        return RedirectResponse(f"/?auth_uid={user_id}")
+
+    # If auth_uid is in the URL, store it in localStorage via the page
     return Path("templates/index.html").read_text(encoding="utf-8")
 
 
@@ -164,7 +275,9 @@ async def auth_login(request: Request):
         return RedirectResponse("/")
 
     url, state = zoho.get_auth_url()
-    request.session["oauth_state"] = state
+    # Store state in DB — session cookies may not survive proxy redirects
+    db.save_oauth_state(state)
+    db.cleanup_old_oauth_states()
     return RedirectResponse(url)
 
 
@@ -177,9 +290,9 @@ async def auth_callback(request: Request, code: str = "", state: str = "", error
     if not code:
         return RedirectResponse("/?auth_error=no_code")
 
-    saved_state = request.session.pop("oauth_state", "")
-    if state != saved_state:
-        logger.warning("OAuth state mismatch")
+    # Validate state from DB
+    if not state or not db.pop_oauth_state(state):
+        logger.warning("OAuth state mismatch or expired")
         return RedirectResponse("/?auth_error=state_mismatch")
 
     try:
@@ -216,6 +329,11 @@ async def auth_logout(request: Request):
 async def auth_me(request: Request):
     user_id = _get_user_id(request)
     is_zoho = user_id and not user_id.startswith("anon_")
+    access_token = ""
+    if is_zoho:
+        user = db.get_user(user_id)
+        if user:
+            access_token = user.get("access_token", "")
     return {
         "authenticated": bool(user_id),
         "zoho_signed_in": bool(is_zoho),
@@ -223,6 +341,7 @@ async def auth_me(request: Request):
         "email": request.session.get("email", "") if user_id else "",
         "display_name": request.session.get("display_name", "Guest") if user_id else "",
         "oauth_configured": zoho.is_configured,
+        "access_token": access_token,
     }
 
 
@@ -235,8 +354,13 @@ async def create_job(req: JobRequest, request: Request):
     auth = _get_auth_manager(user_id)
     cookies = auth.get_cookies()
 
-    if not cookies:
-        return {"error": "No authentication cookies. Please save cookies first."}
+    # Get Zoho access token if available
+    access_token = ""
+    user = db.get_user(user_id)
+    if user:
+        access_token = user.get("access_token", "")
+
+    # Auth is optional — QAP API works without cookies on internal network
 
     job = manager.create_job(
         user_id=user_id,
@@ -244,6 +368,7 @@ async def create_job(req: JobRequest, request: Request):
         base_url=req.base_url,
         report_name=req.report_name,
         cookies=cookies,
+        access_token=access_token,
     )
     return {"job_id": job.id, "status": job.status.value}
 
@@ -304,7 +429,13 @@ async def download_report(job_id: str):
 
 @app.get("/api/session-status")
 async def session_status(request: Request):
-    user_id = _ensure_user(request)
+    user_id = _get_user_id(request)
+    if not user_id:
+        return {
+            "has_session": False,
+            "cookie_count": 0,
+            "has_jsessionid": False,
+        }
     auth = _get_auth_manager(user_id)
     cookies = auth.get_cookies()
     return {
@@ -345,6 +476,51 @@ async def clear_session(request: Request):
     auth = _get_auth_manager(user_id)
     auth.clear_session()
     return {"message": "QAP cookies cleared."}
+
+
+@app.post("/api/save-access-token")
+async def save_access_token(req: AccessTokenRequest, request: Request):
+    """Save a manually pasted access token for the current user."""
+    token = req.access_token.strip()
+    if not token:
+        return {"success": False, "message": "Access token is empty."}
+
+    user_id = _ensure_user(request)
+
+    # Try to get user info from the token to validate it
+    try:
+        user_info = zoho.get_user_info(token)
+        # Update or create user with the token
+        real_user_id = user_info.zuid or user_info.email
+        db.upsert_user(
+            user_id=real_user_id,
+            email=user_info.email,
+            display_name=user_info.display_name,
+            zuid=user_info.zuid,
+            access_token=token,
+        )
+        request.session["user_id"] = real_user_id
+        request.session["email"] = user_info.email
+        request.session["display_name"] = user_info.display_name
+        return {
+            "success": True,
+            "message": f"Authenticated as {user_info.display_name or user_info.email}",
+            "display_name": user_info.display_name,
+            "email": user_info.email,
+        }
+    except Exception as e:
+        # Token might not support profile read, but still save it
+        logger.warning("Could not validate token via user info: %s", e)
+        db.upsert_user(
+            user_id=user_id,
+            email=request.session.get("email", f"{user_id}@local"),
+            display_name=request.session.get("display_name", "User"),
+            access_token=token,
+        )
+        return {
+            "success": True,
+            "message": "Access token saved (could not verify profile).",
+        }
 
 
 @app.post("/api/acquire-qap-cookies")

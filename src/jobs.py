@@ -101,6 +101,7 @@ class JobManager:
         base_url: str = "",
         report_name: str = "",
         cookies: Optional[dict[str, str]] = None,
+        access_token: str = "",
     ) -> Job:
         """Create and start a new report extraction job."""
         job_id = str(uuid.uuid4())[:8]
@@ -135,7 +136,7 @@ class JobManager:
 
         thread = threading.Thread(
             target=self._run_job,
-            args=(job, cookies),
+            args=(job, cookies, access_token),
             daemon=True,
         )
         thread.start()
@@ -222,7 +223,7 @@ class JobManager:
             completed_at=job.completed_at,
         )
 
-    def _run_job(self, job: Job, cookies: Optional[dict] = None):
+    def _run_job(self, job: Job, cookies: Optional[dict] = None, access_token: str = ""):
         try:
             job.status = JobStatus.AUTHENTICATING
             self._emit(job, "info", "Checking authentication...", "auth", 5)
@@ -235,20 +236,21 @@ class JobManager:
                     cookies = auth.get_cookies()
                     self._emit(job, "info", "Using saved session.", "auth", 10)
                 else:
-                    self._emit(
-                        job, "auth_required",
-                        "No cookies found. Please provide authentication cookies.",
-                        "auth", 10,
-                    )
-                    job.status = JobStatus.AUTH_REQUIRED
-                    self._persist_status(job)
-                    return
+                    self._emit(job, "info", "No auth credentials — proceeding without authentication.", "auth", 10)
+                    cookies = {}
             else:
                 self._emit(job, "info", "Using provided cookies.", "auth", 10)
 
-            valid, msg = AuthManager.validate_cookies(cookies)
-            if not valid:
-                self._emit(job, "warning", msg, "auth", 12)
+            if access_token:
+                self._emit(job, "info", "Using Zoho access token (Bearer auth).", "auth", 11)
+
+            if cookies:
+                valid, msg = AuthManager.validate_cookies(cookies)
+                if not valid:
+                    if access_token:
+                        self._emit(job, "info", f"Cookies incomplete ({msg}), falling back to Bearer token.", "auth", 12)
+                    else:
+                        self._emit(job, "warning", msg, "auth", 12)
 
             self._emit(job, "success", "Authentication ready.", "auth", 15)
 
@@ -266,7 +268,7 @@ class JobManager:
                 self._persist_status(job)
                 return
 
-            client = QAPClient(job.base_url, cookies, verify_ssl=False)
+            client = QAPClient(job.base_url, cookies, verify_ssl=False, access_token=access_token)
             self._emit(
                 job, "info",
                 f"Target: {job.base_url} | Report: {job.report_name[:60]}...",

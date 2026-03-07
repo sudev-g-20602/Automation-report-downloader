@@ -47,7 +47,7 @@ class ZohoOAuth:
         self.accounts_url = oauth_cfg.get(
             "accounts_url", "https://accounts.zoho.com"
         ).rstrip("/")
-        self.scopes = oauth_cfg.get("scopes", "AaaServer.profile.READ")
+        self.scopes = oauth_cfg.get("scopes", "aaaserver.profile.READ")
 
     @property
     def is_configured(self) -> bool:

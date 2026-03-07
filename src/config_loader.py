@@ -52,6 +52,7 @@ def _set_defaults(config: dict) -> None:
     config["zoho_oauth"].setdefault("client_secret", "")
     config["zoho_oauth"].setdefault("redirect_uri", "")
     config["zoho_oauth"].setdefault("accounts_url", "https://accounts.zoho.com")
+    config["zoho_oauth"].setdefault("scopes", "aaaserver.profile.READ")
 
     config.setdefault("output", {})
     config["output"].setdefault("base_dir", "reports")

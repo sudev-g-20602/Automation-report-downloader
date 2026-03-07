@@ -23,7 +23,7 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
 CMD gunicorn app:app \
     -k uvicorn.workers.UvicornWorker \
     --bind "0.0.0.0:${X_ZOHO_CATALYST_LISTEN_PORT:-${PORT}}" \
-    --workers 2 \
+    --workers 1 \
     --timeout 300 \
     --graceful-timeout 30 \
     --access-logfile -

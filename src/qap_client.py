@@ -13,6 +13,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+_TIMEOUT = httpx.Timeout(connect=30.0, read=180.0, write=30.0, pool=10.0)
+
 
 class QAPResponseError(Exception):
     """Raised when the QAP API returns an unexpected response format."""
@@ -102,7 +104,7 @@ class QAPClient:
         "impactnewflow": "true",
     }
 
-    def __init__(self, base_url: str, cookies: dict[str, str], verify_ssl: bool = False):
+    def __init__(self, base_url: str, cookies: dict[str, str], verify_ssl: bool = False, access_token: str = ""):
         self.base_url = base_url.rstrip("/")
         self.cookies = cookies
         self.verify_ssl = verify_ssl
@@ -111,9 +113,11 @@ class QAPClient:
             "X-Requested-With": "XMLHttpRequest",
             "Referer": f"{self.base_url}/Qap/",
         }
+        if access_token:
+            self.headers["Authorization"] = f"Bearer {access_token}"
 
     def _get(self, path: str, params: dict) -> Any:
-        with httpx.Client(verify=self.verify_ssl, timeout=60.0) as client:
+        with httpx.Client(verify=self.verify_ssl, timeout=_TIMEOUT) as client:
             url = f"{self.base_url}{path}"
             logger.info("GET %s", url)
             resp = client.get(url, params=params, cookies=self.cookies, headers=self.headers)
@@ -147,14 +151,14 @@ class QAPClient:
                 )
 
     def _get_raw(self, path: str, params: dict) -> httpx.Response:
-        with httpx.Client(verify=self.verify_ssl, timeout=120.0) as client:
+        with httpx.Client(verify=self.verify_ssl, timeout=_TIMEOUT) as client:
             url = f"{self.base_url}{path}"
             logger.info("GET (raw) %s", url)
             return client.get(url, params=params, cookies=self.cookies, headers=self.headers)
 
     def _post_html(self, path: str, data: dict) -> str:
         """POST form data and return the response body as text (for HTML endpoints)."""
-        with httpx.Client(verify=self.verify_ssl, timeout=120.0) as client:
+        with httpx.Client(verify=self.verify_ssl, timeout=_TIMEOUT) as client:
             url = f"{self.base_url}{path}"
             logger.info("POST %s", url)
             resp = client.post(url, data=data, cookies=self.cookies, headers=self.headers)
@@ -296,7 +300,7 @@ class QAPClient:
         """Download a binary asset (video, image, etc.) to disk."""
         url = path_or_url if path_or_url.startswith("http") else f"{self.base_url}{path_or_url}"
         try:
-            with httpx.Client(verify=self.verify_ssl, timeout=120.0) as client:
+            with httpx.Client(verify=self.verify_ssl, timeout=_TIMEOUT) as client:
                 with client.stream("GET", url, cookies=self.cookies, headers=self.headers) as resp:
                     resp.raise_for_status()
                     with open(dest_path, "wb") as f:

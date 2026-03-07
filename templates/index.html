@@ -3,7 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>QAP Report Downloader</title>
+    <title>Aalam Report Downloader check1</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%233b82f6'/%3E%3Cstop offset='100%25' stop-color='%238b5cf6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-family='system-ui,-apple-system,sans-serif' font-weight='700' font-size='36' fill='white'%3EA%3C/text%3E%3C/svg%3E">
     <script>
     (function(){var t=localStorage.getItem('qap-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);})();
     </script>
@@ -322,9 +323,41 @@
             .main { padding: 1rem; }
             .result-banner { flex-direction: column; align-items: flex-start; }
         }
+
+        /* Toast notifications */
+        .toast-container {
+            position: fixed; top: 1.5rem; left: 50%; transform: translateX(-50%); z-index: 9999;
+            display: flex; flex-direction: column; align-items: center; gap: 0.5rem;
+        }
+        .toast {
+            display: flex; align-items: center; gap: 0.75rem;
+            padding: 0.875rem 1.25rem;
+            border-radius: var(--radius-sm);
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+            font-size: 0.9rem;
+            color: var(--text-primary);
+            animation: toastDropIn 0.35s ease-out;
+            max-width: 400px;
+        }
+        .toast.success { border-color: var(--success); }
+        .toast.error { border-color: var(--error); }
+        .toast.info { border-color: var(--accent); }
+        .toast .toast-icon { flex-shrink: 0; }
+        .toast .toast-msg { flex: 1; }
+        .toast .toast-close {
+            background: none; border: none; color: var(--text-muted);
+            cursor: pointer; font-size: 1.1rem; padding: 0 0.25rem; line-height: 1;
+        }
+        .toast .toast-close:hover { color: var(--text-primary); }
+        .toast-fade-out { animation: toastFadeOut 0.3s ease-in forwards; }
+        @keyframes toastDropIn { from { transform: translateY(-100%); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        @keyframes toastFadeOut { from { opacity: 1; } to { opacity: 0; transform: translateY(-20px); } }
     </style>
 </head>
 <body>
+    <div class="toast-container" id="toastContainer"></div>
     <header class="header">
         <div class="header-inner">
             <div class="logo">
@@ -336,7 +369,7 @@
                     </svg>
                 </div>
                 <div>
-                    <h1>QAP Report Downloader</h1>
+                    <h1>Aalam Report Downloader</h1>
                     <span>Automation Test Reports</span>
                 </div>
             </div>
@@ -359,51 +392,51 @@
         <!-- Auth Card -->
         <div class="card" id="authCard">
             <div class="card-header">
-                <div class="cookie-toggle" onclick="toggleCookieSection()">
-                    <h2>Authentication</h2>
-                    <span class="arrow" id="cookieArrow">&#9654;</span>
-                </div>
-                <span class="cookie-status none" id="cookieStatus">No cookies</span>
+                <h2>Authentication</h2>
+                <span class="cookie-status none" id="cookieStatus">Not signed in</span>
             </div>
-            <div class="cookie-section" id="cookieSection">
-                <div class="card-body">
-                    <!-- Zoho SSO option (shown when OAuth is configured) -->
-                    <div id="ssoSection" style="display:none; margin-bottom:1.5rem; padding-bottom:1.5rem; border-bottom:1px solid var(--border);">
-                        <label class="form-label">Zoho SSO</label>
-                        <div id="ssoPrompt" style="display:none;">
-                            <p class="form-hint" style="margin-bottom:0.5rem;">Sign in with your Zoho account to auto-acquire QAP cookies.</p>
-                            <a href="/auth/login" class="btn btn-primary btn-sm" style="text-decoration:none;">
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
-                                Sign in with Zoho
-                            </a>
-                        </div>
-                        <div id="autoAcquireGroup" style="display:none;">
-                            <p class="form-hint" style="margin-bottom:0.5rem;">
-                                Enter the QAP server URL and we'll try to get cookies using your Zoho session.
-                            </p>
-                            <div class="input-row">
-                                <div class="form-group" style="flex:3">
-                                    <input type="text" class="text-input" id="qapBaseUrl" placeholder="https://crmqa-u22-18.csez.zohocorpin.com:8443" />
-                                </div>
-                                <div class="form-group" style="flex:0 0 auto; display:flex; align-items:flex-end;">
-                                    <button class="btn btn-primary btn-sm" onclick="acquireQapCookies()">Acquire Cookies</button>
-                                </div>
-                            </div>
-                        </div>
+            <div class="card-body">
+                <!-- Sign in options (shown when not authenticated) -->
+                <div id="ssoPrompt">
+                    <!-- Option 1: Sign in via Zoho -->
+                    <div style="margin-bottom:1.25rem; padding-bottom:1.25rem; border-bottom:1px solid var(--border);">
+                        <label class="form-label">Option 1: Sign in via Zoho</label>
+                        <p class="form-hint" style="margin-bottom:0.75rem;">Authenticate using your Zoho account (recommended).</p>
+                        <a href="/auth/login" class="btn btn-primary btn-sm" style="text-decoration:none;">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+                            Sign in via Zoho
+                        </a>
                     </div>
-
-                    <!-- Manual cookie entry (always available) -->
-                    <div class="form-group">
-                        <label class="form-label">Paste Cookies Manually</label>
-                        <textarea class="text-area" id="cookieInput"
-                            placeholder="Paste your Cookie header here... (from DevTools > Network > Copy as cURL > extract the -b or Cookie: value)"></textarea>
-                        <p class="form-hint">
-                            Open DevTools on the QAP report page &rarr; Network tab &rarr; right-click any request &rarr; Copy as cURL &rarr; paste the cookie value here.
-                        </p>
-                    </div>
-                    <div class="actions-row">
+                    <!-- Option 2: Paste cookies -->
+                    <div style="margin-bottom:1.25rem; padding-bottom:1.25rem; border-bottom:1px solid var(--border);">
+                        <label class="form-label">Option 2: Paste Cookies</label>
+                        <p class="form-hint" style="margin-bottom:0.5rem;">Copy from DevTools &rarr; Network &rarr; right-click request &rarr; Copy as cURL &rarr; paste the cookie value.</p>
+                        <textarea class="text-area" id="cookieInput" rows="3"
+                            placeholder="JSESSIONID=xxx; aalam_auth_key=xxx; ..." style="margin-bottom:0.5rem;"></textarea>
                         <button class="btn btn-primary btn-sm" onclick="saveCookies()">Save Cookies</button>
-                        <button class="btn btn-danger btn-sm" onclick="clearQapCookies()">Clear QAP Cookies</button>
+                    </div>
+                    <!-- Option 3: Paste access token -->
+                    <div>
+                        <label class="form-label">Option 3: Paste Access Token</label>
+                        <p class="form-hint" style="margin-bottom:0.5rem;">Paste a Zoho OAuth access token directly.</p>
+                        <div style="display:flex; gap:0.5rem; align-items:stretch;">
+                            <input type="text" class="text-input" id="manualTokenInput"
+                                placeholder="1000.xxxxxxxxxxxx.xxxxxxxxxxxx"
+                                style="flex:1; font-family:monospace; font-size:0.85rem;" />
+                            <button class="btn btn-primary btn-sm" onclick="saveManualToken()" style="white-space:nowrap;">Save Token</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Auth success (shown when signed in) -->
+                <div id="authSuccessBanner" style="display:none; padding:1rem 1.25rem; border-radius:var(--radius-sm); background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);">
+                    <div style="display:flex; align-items:center; gap:0.75rem; margin-bottom:0.5rem;">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                        <span style="font-weight:600; color:var(--success); font-size:0.95rem;">Authenticated</span>
+                    </div>
+                    <div style="font-size:0.85rem; color:var(--text-secondary); line-height:1.5;">
+                        <div id="authSuccessUser" style="margin-bottom:0.25rem;"></div>
+                        <div id="authSuccessToken" style="font-size:0.8rem; color:var(--text-muted);"></div>
                     </div>
                 </div>
             </div>
@@ -481,11 +514,24 @@
         </div>
     </main>
 
-    <footer class="footer">QAP Report Downloader</footer>
+    <footer class="footer">Aalam Report Downloader</footer>
 
     <script>
         let currentJobId = null;
         let ws = null;
+
+        const _SID_KEY = 'aalam-session-id';
+        function apiFetch(url, opts = {}) {
+            const sid = localStorage.getItem(_SID_KEY);
+            if (sid) {
+                opts.headers = Object.assign({'X-Session-Id': sid}, opts.headers || {});
+            }
+            return fetch(url, opts).then(res => {
+                const newSid = res.headers.get('X-Session-Id');
+                if (newSid) localStorage.setItem(_SID_KEY, newSid);
+                return res;
+            });
+        }
 
         function _applyThemeUI() {
             const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
@@ -503,6 +549,20 @@
         let currentUser = null;
 
         document.addEventListener('DOMContentLoaded', () => {
+            // Capture auth_uid from OAuth redirect and store for X-Session-Id fallback
+            const params = new URLSearchParams(location.search);
+            const authUid = params.get('auth_uid');
+            if (authUid) {
+                localStorage.setItem(_SID_KEY, authUid);
+                // Clean URL
+                history.replaceState(null, '', '/');
+            }
+            const authError = params.get('auth_error');
+            if (authError) {
+                showToast('error', 'Authentication failed — ' + authError.replace(/_/g, ' '));
+                history.replaceState(null, '', '/');
+            }
+
             _applyThemeUI();
             checkAuth();
             const urlInput = document.getElementById('reportUrl');
@@ -514,17 +574,12 @@
 
         async function checkAuth() {
             try {
-                const res = await fetch('/auth/me');
+                const res = await apiFetch('/auth/me');
                 const data = await res.json();
                 currentUser = data;
                 const userArea = document.getElementById('userArea');
-                const ssoSection = document.getElementById('ssoSection');
                 const ssoPrompt = document.getElementById('ssoPrompt');
-                const autoAcquire = document.getElementById('autoAcquireGroup');
-
-                if (data.oauth_configured) {
-                    ssoSection.style.display = 'block';
-                }
+                const badge = document.getElementById('cookieStatus');
 
                 if (data.zoho_signed_in) {
                     const name = data.display_name || data.email || 'User';
@@ -534,19 +589,34 @@
                                 <div class="user-name">${escapeHtml(name)}</div>
                                 <div class="user-email">${escapeHtml(data.email)}</div>
                             </div>
-                            <button class="btn-logout" onclick="window.location='/auth/logout'" title="Sign out">Logout</button>
+                            <button class="btn-logout" onclick="localStorage.removeItem(_SID_KEY);window.location='/auth/logout'" title="Sign out">Logout</button>
                         </div>`;
                     ssoPrompt.style.display = 'none';
-                    autoAcquire.style.display = 'block';
-                } else if (data.oauth_configured) {
-                    ssoPrompt.style.display = 'block';
-                    autoAcquire.style.display = 'none';
+
+                    // Show auth success banner
+                    const banner = document.getElementById('authSuccessBanner');
+                    const bannerUser = document.getElementById('authSuccessUser');
+                    const bannerToken = document.getElementById('authSuccessToken');
+                    if (banner) {
+                        banner.style.display = 'block';
+                        bannerUser.innerHTML = `Signed in as <strong>${escapeHtml(name)}</strong> (${escapeHtml(data.email)})`;
+                        bannerToken.textContent = data.access_token
+                            ? 'Access token ready'
+                            : 'No access token available';
+                    }
+
+                    badge.className = 'cookie-status valid';
+                    badge.textContent = 'Signed in';
+
+
+                } else {
+                    ssoPrompt.style.display = '';
+                    badge.className = 'cookie-status none';
+                    badge.textContent = 'Not signed in';
                 }
 
-                checkSession();
                 refreshJobs();
             } catch {
-                checkSession();
                 refreshJobs();
             }
         }
@@ -562,7 +632,7 @@
 
         async function checkSession() {
             try {
-                const res = await fetch('/api/session-status');
+                const res = await apiFetch('/api/session-status');
                 const data = await res.json();
                 const dot = document.getElementById('sessionDot');
                 const text = document.getElementById('sessionText');
@@ -578,6 +648,11 @@
                     text.textContent = 'Cookies (no JSESSIONID)';
                     badge.className = 'cookie-status invalid';
                     badge.textContent = 'Missing JSESSIONID';
+                } else if (currentUser && currentUser.access_token) {
+                    dot.classList.add('active');
+                    text.textContent = 'Bearer token';
+                    badge.className = 'cookie-status valid';
+                    badge.textContent = 'Using access token';
                 } else {
                     dot.classList.remove('active');
                     text.textContent = 'No session';
@@ -595,7 +670,7 @@
             if (!raw) return;
 
             try {
-                const res = await fetch('/api/save-cookies', {
+                const res = await apiFetch('/api/save-cookies', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ cookies: raw }),
@@ -608,17 +683,55 @@
                     document.getElementById('cookieSection').classList.remove('open');
                     document.getElementById('cookieArrow').classList.remove('open');
                 } else {
-                    addLog('error', data.message || 'Failed to save cookies.');
+                    showToast('error', 'Authentication failed — could not save cookies.');
                 }
             } catch (e) {
-                addLog('error', 'Save cookies failed: ' + e.message);
+                showToast('error', 'Authentication failed — ' + e.message);
             }
         }
 
         async function clearQapCookies() {
-            await fetch('/api/clear-session', { method: 'POST' });
+            await apiFetch('/api/clear-session', { method: 'POST' });
             checkSession();
             addLog('info', 'QAP cookies cleared.');
+        }
+
+        async function saveManualToken() {
+            const input = document.getElementById('manualTokenInput');
+            const token = input.value.trim();
+            if (!token) { input.focus(); return; }
+            try {
+                const res = await apiFetch('/api/save-access-token', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ access_token: token }),
+                });
+                const data = await res.json();
+                if (data.success) {
+                    addLog('success', data.message);
+                    input.value = '';
+                    checkAuth();
+                } else {
+                    showToast('error', 'Authentication failed — ' + (data.message || 'invalid token.'));
+                }
+            } catch (e) {
+                showToast('error', 'Authentication failed — ' + e.message);
+            }
+        }
+
+        function copyAccessToken() {
+            const tokenInput = document.getElementById('accessTokenDisplay');
+            if (!tokenInput || !tokenInput.value) {
+                addLog('warn', 'No access token available.');
+                return;
+            }
+            navigator.clipboard.writeText(tokenInput.value).then(() => {
+                addLog('info', 'Access token copied to clipboard.');
+            }).catch(() => {
+                tokenInput.select();
+                document.execCommand('copy');
+                addLog('info', 'Access token copied to clipboard.');
+            });
         }
 
         async function acquireQapCookies() {
@@ -626,7 +739,7 @@
             if (!url) { document.getElementById('qapBaseUrl').focus(); return; }
             addLog('info', 'Attempting to acquire QAP cookies via Zoho session...');
             try {
-                const res = await fetch('/api/acquire-qap-cookies', {
+                const res = await apiFetch('/api/acquire-qap-cookies', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ qap_base_url: url }),
@@ -703,7 +816,7 @@
             btn.innerHTML = '<span class="spinner"></span> Starting...';
 
             try {
-                const res = await fetch('/api/jobs', {
+                const res = await apiFetch('/api/jobs', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ report_url: reportUrl }),
@@ -762,45 +875,104 @@
             }
         }
 
-        // ── WebSocket ─────────────────────────────────────────────────
+        // ── WebSocket + Polling fallback ────────────────────────────
+
+        let _pollTimer = null;
 
         function connectWebSocket(jobId) {
             if (ws) ws.close();
+            _stopPolling();
+
             const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-            ws = new WebSocket(`${protocol}//${location.host}/ws/${jobId}`);
+            let wsOpened = false;
+
+            try {
+                ws = new WebSocket(`${protocol}//${location.host}/ws/${jobId}`);
+            } catch {
+                _startPolling(jobId);
+                return;
+            }
+
+            ws.onopen = () => { wsOpened = true; };
 
             ws.onmessage = (event) => {
                 const data = JSON.parse(event.data);
                 if (data.type === 'heartbeat') return;
-
-                if (data.type === 'progress') {
-                    addLog(data.level, data.message, data.timestamp);
-                    updateProgress(data);
-                }
-
-                if (data.type === 'complete') {
-                    const banner = document.getElementById('resultBanner');
-                    const resultText = document.getElementById('resultText');
-                    const zipBtn = document.getElementById('downloadZipBtn');
-
-                    if (data.status === 'completed' && data.output_dir) {
-                        banner.classList.add('show', 'success');
-                        resultText.textContent = `Report downloaded! ${data.total_cases || 0} test case(s) saved.`;
-                        zipBtn.style.display = 'inline-flex';
-                    } else if (data.status === 'completed') {
-                        banner.classList.add('show', 'success');
-                        resultText.textContent = 'Job completed.';
-                    } else {
-                        banner.classList.add('show', 'failed');
-                        resultText.textContent = 'Job failed: ' + (data.error_message || 'Unknown error');
-                    }
-                    refreshJobs();
-                    checkSession();
-                }
+                _handleJobEvent(data);
             };
 
-            ws.onerror = () => addLog('error', 'WebSocket connection error');
-            ws.onclose = () => refreshJobs();
+            ws.onerror = () => {
+                if (!wsOpened) {
+                    addLog('info', 'Live connection unavailable, polling for progress...');
+                    _startPolling(jobId);
+                }
+            };
+            ws.onclose = () => {
+                if (!wsOpened) _startPolling(jobId);
+                refreshJobs();
+            };
+        }
+
+        function _handleJobEvent(data) {
+            if (data.type === 'progress' || data.status) {
+                addLog(data.level || 'info', data.message || '', data.timestamp);
+                updateProgress(data);
+            }
+            if (data.type === 'complete' || data.status === 'completed' || data.status === 'failed') {
+                _showResult(data);
+            }
+        }
+
+        function _showResult(data) {
+            _stopPolling();
+            const banner = document.getElementById('resultBanner');
+            const resultText = document.getElementById('resultText');
+            const zipBtn = document.getElementById('downloadZipBtn');
+
+            if (data.status === 'completed' && data.output_dir) {
+                banner.classList.add('show', 'success');
+                resultText.textContent = `Report downloaded! ${data.total_cases || 0} test case(s) saved.`;
+                zipBtn.style.display = 'inline-flex';
+            } else if (data.status === 'completed') {
+                banner.classList.add('show', 'success');
+                resultText.textContent = 'Job completed.';
+            } else {
+                banner.classList.add('show', 'failed');
+                resultText.textContent = 'Job failed: ' + (data.error_message || 'Unknown error');
+            }
+            refreshJobs();
+            checkSession();
+        }
+
+        function _startPolling(jobId) {
+            _stopPolling();
+            let lastLogCount = 0;
+            _pollTimer = setInterval(async () => {
+                try {
+                    const res = await apiFetch(`/api/jobs/${jobId}`);
+                    const data = await res.json();
+                    if (data.error) return;
+
+                    if (data.logs && data.logs.length > lastLogCount) {
+                        data.logs.slice(lastLogCount).forEach(l =>
+                            addLog(l.level, l.message, l.timestamp));
+                        lastLogCount = data.logs.length;
+                    }
+                    updateProgress({
+                        progress: data.progress ?? (data.extracted_cases && data.total_cases
+                            ? (data.extracted_cases / data.total_cases) * 100 : undefined),
+                        step: data.status,
+                    });
+
+                    if (data.status === 'completed' || data.status === 'failed') {
+                        _showResult(data);
+                    }
+                } catch { /* retry next tick */ }
+            }, 2000);
+        }
+
+        function _stopPolling() {
+            if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null; }
         }
 
         function addLog(level, message, timestamp) {
@@ -823,7 +995,7 @@
 
         async function refreshJobs() {
             try {
-                const res = await fetch('/api/jobs');
+                const res = await apiFetch('/api/jobs');
                 const data = await res.json();
                 renderJobs(data.jobs || []);
             } catch {}
@@ -856,6 +1028,23 @@
             const d = document.createElement('div');
             d.textContent = str;
             return d.innerHTML;
+        }
+
+        function showToast(type, message, duration = 4000) {
+            const icons = { success: '&#10003;', error: '&#10007;', info: '&#8505;' };
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            toast.innerHTML = `
+                <span class="toast-icon">${icons[type] || ''}</span>
+                <span class="toast-msg">${escapeHtml(message)}</span>
+                <button class="toast-close" onclick="this.parentElement.remove()">&times;</button>
+            `;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.classList.add('toast-fade-out');
+                toast.addEventListener('animationend', () => toast.remove());
+            }, duration);
         }
     </script>
 </body>

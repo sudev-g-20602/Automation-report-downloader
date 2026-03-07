@@ -1,2 +1,18 @@
 {
+  "appsail": [
+    {
+      "name": "automation-report-downloader",
+      "stack": "docker",
+      "type": "appsail",
+      "source": "docker://./Dockerfile",
+      "port": 8000,
+      "env_variables": {
+        "ZOHO_CLIENT_ID": "1000.OWYG69ING0QLFIKSIOP7GP1PH07PKV",
+        "ZOHO_CLIENT_SECRET": "d1d08162ccd756cbb8eefedd09db95e51ef927994c",
+        "ZOHO_REDIRECT_URI": "https://automation-report-downloader-50039489581.development.catalystappsail.in/",
+        "ZOHO_ACCOUNTS_URL": "https://accounts.zoho.in",
+        "APP_SECRET_KEY": "tfM2ebxOeHFdinChx-jWXgscQjfIDBrqw47XvBqzHCY"
+      }
+    }
+  ]
 }

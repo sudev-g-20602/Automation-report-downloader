@@ -12,8 +12,9 @@ auth:
 zoho_oauth:
   client_id: ""       # env: ZOHO_CLIENT_ID
   client_secret: ""   # env: ZOHO_CLIENT_SECRET
-  redirect_uri: ""    # env: ZOHO_REDIRECT_URI
+  redirect_uri: ""    # env: ZOHO_REDIRECT_URI  — must match Zoho API Console
   accounts_url: "https://accounts.zoho.com"  # env: ZOHO_ACCOUNTS_URL
+  scopes: "aaaserver.profile.READ"
 
 # --- Output ---
 output:
